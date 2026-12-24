@@ -112,6 +112,16 @@ const moveTo = (
 // same reporter the canvas uses, so the overlay can fit its content.
 const OVERLAY_REPORTER_ID = "wirely-play-overlay";
 
+const preparedScreens = new WeakMap<PrototypeViewerPage, string>();
+
+/** A screen's frame document, made when it is first shown, so a long flow opens as fast as a short one. */
+const prepareScreen = (page: PrototypeViewerPage) => {
+  const prepared =
+    preparedScreens.get(page) ?? addPlayScript(sanitizeIframeHtml(page.html ?? ""));
+  preparedScreens.set(page, prepared);
+  return prepared;
+};
+
 export default function PrototypeViewer({
   wireId,
   projectTitle,
@@ -159,8 +169,8 @@ export default function PrototypeViewer({
   const frameScale = isPresenting ? presentScale : zoom / 100;
 
   const isBrowser = useIsBrowser();
-  const srcDocs = React.useMemo(
-    () => (isBrowser ? pages.map((page) => addPlayScript(sanitizeIframeHtml(page.html ?? ""))) : []),
+  const srcDocOf = React.useCallback(
+    (index: number) => (isBrowser && pages[index] ? prepareScreen(pages[index]) : ""),
     [pages, isBrowser],
   );
   const overlayIndex = view.overlay?.index ?? null;
@@ -169,8 +179,8 @@ export default function PrototypeViewer({
     () =>
       overlayIndex === null
         ? ""
-        : injectIframeHeightReporter(srcDocs[overlayIndex] ?? "", OVERLAY_REPORTER_ID),
-    [overlayIndex, srcDocs],
+        : injectIframeHeightReporter(srcDocOf(overlayIndex), OVERLAY_REPORTER_ID),
+    [overlayIndex, srcDocOf],
   );
 
   /** Shows a screen. Arrow keys and the screen strip pass no transition, so they stay instant. */
@@ -456,7 +466,7 @@ export default function PrototypeViewer({
                 ref={isLeaving ? leavingRef : iframeRef}
                 key={`${page.id}-${device}-${shown.visit}`}
                 title={`${page.title} play screen`}
-                srcDoc={srcDocs[shown.index] ?? ""}
+                srcDoc={srcDocOf(shown.index)}
                 onLoad={
                   isLeaving
                     ? undefined

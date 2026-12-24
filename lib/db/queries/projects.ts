@@ -303,6 +303,7 @@ export const listProjectPageChangesForUser = async ({
 
   const pageIds = idRows.map((row) => row.id);
   return {
+    projectTitle: project.title,
     pageIds,
     changed,
     arrangement,
@@ -564,6 +565,18 @@ export const updateProjectForUser = async ({
     .returning();
 
   return updated ?? null;
+};
+
+/**
+ * Swaps a new project's placeholder title for the one a model wrote. It writes
+ * only while the project still has the placeholder, so it never undoes a
+ * rename. No ownership check: only for the request that created the project.
+ */
+export const replaceProjectTitle = async (projectId: string, placeholder: string, title: string) => {
+  await getDb()
+    .update(projects)
+    .set({ title })
+    .where(and(eq(projects.id, projectId), eq(projects.title, placeholder)));
 };
 
 export const appendConversationMessage = async ({

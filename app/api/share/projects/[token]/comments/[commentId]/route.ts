@@ -23,16 +23,16 @@ export async function DELETE(_request: Request, context: RouteContext) {
     if (!isUuid(commentId)) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });
     }
-    const shared = await getSharedProjectByToken(token);
-    if (!shared) {
+    const project = await getSharedProjectByToken(token);
+    if (!project) {
       return NextResponse.json({ error: "This review link is off." }, { status: 404 });
     }
 
     const deleted = await deleteProjectComment({
-      projectId: shared.project.id,
+      projectId: project.id,
       commentId,
       userId: sessionUser.id,
-      isOwner: shared.project.ownerUserId === sessionUser.id,
+      isOwner: project.ownerUserId === sessionUser.id,
     });
     if (!deleted) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });

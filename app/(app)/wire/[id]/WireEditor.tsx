@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
+import { use, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PageDeviceType } from "@/lib/types";
 import { useRouter } from "next/navigation";
 import type { Message } from "ai";
@@ -11,23 +12,31 @@ import EditorWorkspace from "@/components/EditorWorkspace";
 import PagesPanel from "@/components/PagesPanel";
 // import PrototypeFlowDialog from "@/components/PrototypeFlowDialog";
 import type { UserAccountMenuUser } from "@/components/UserAccountMenu";
-import WirePromptSidebar from "@/components/WirePromptSidebar";
-import CommentsPanel from "@/components/CommentsPanel";
-import ActivityPanel from "@/components/ActivityPanel";
-import MemoryPanel from "@/components/MemoryPanel";
-import NodeInspector from "@/components/NodeInspector";
 import { CanvasZoomControls } from "@/components/CanvasToolbar";
-import { FloatingProjectActions, ProjectActionsBar } from "@/components/ProjectChrome";
+import { FloatingProjectActions, ProjectActionsBar, ProjectChromeContext } from "@/components/ProjectChrome";
 import { AccountFooter, PanelToggle, SidePanelTabs } from "@/components/EditorChrome";
 import { isUuid, type ProjectComment } from "@/lib/projectComments";
 import { Button } from "@/components/ui/button";
 import { type ServerPageChanges, useEditorStore } from "@/store/useEditorStore";
 import type { WireModelName } from "@/lib/wireModels";
 import EditorErrorBoundary from "@/components/EditorErrorBoundary";
-import { warmTailwindFrame } from "@/lib/tailwindFrameBrowser";
 import type { CanvasArrangement } from "@/lib/canvasArrangement";
 import type { PersistedWireLayout, ProjectTab } from "@/lib/types";
 import type { WireConversationModelUsage } from "@/lib/wireConversationModels";
+import { whenIdle } from "@/lib/whenIdle";
+
+// The right panel's code, the AI SDK included, loads beside the canvas instead
+// of ahead of it. The chat is still in the server's HTML, so it shows at once.
+const WirePromptSidebar = dynamic(() => import("@/components/WirePromptSidebar"));
+const TailwindCompiler = dynamic(() => import("@/components/TailwindCompiler"));
+const loadCommentsPanel = () => import("@/components/CommentsPanel");
+const loadActivityPanel = () => import("@/components/ActivityPanel");
+const loadMemoryPanel = () => import("@/components/MemoryPanel");
+const loadNodeInspector = () => import("@/components/NodeInspector");
+const CommentsPanel = dynamic(loadCommentsPanel);
+const ActivityPanel = dynamic(loadActivityPanel);
+const MemoryPanel = dynamic(loadMemoryPanel);
+const NodeInspector = dynamic(loadNodeInspector);
 
 interface WireEditorProps {
   wireId: string;
@@ -48,6 +57,7 @@ interface WireEditorProps {
   /** The last canvas arrangement an agent asked for, applied once over the saved layout. */
   initialArrangement: CanvasArrangement | null;
   initialModelName: WireModelName;
+  initialEnabledModelIds: WireModelName[];
   initialMessages: Array<
     Message &
       WireConversationModelUsage & {
@@ -85,6 +95,7 @@ export default function WireEditor({
   pagesLoadedAt,
   initialArrangement,
   initialModelName,
+  initialEnabledModelIds,
   initialMessages,
 }: WireEditorProps) {
   const router = useRouter();
@@ -108,11 +119,20 @@ export default function WireEditor({
   // Saving indicator hidden for now — restore with the header cloud icon.
   // const isSaving = useEditorStore((state) => state.pendingSaveCount > 0);
 
-  useEffect(() => {
-    warmTailwindFrame();
-  }, []);
+  // The panels a click opens, loaded once the canvas is up so the click does not wait.
+  useEffect(
+    () =>
+      whenIdle(() => {
+        for (const load of [loadNodeInspector, loadCommentsPanel, loadMemoryPanel, loadActivityPanel]) {
+          load().catch(() => {});
+        }
+      }),
+    [],
+  );
 
-  useEffect(() => {
+  // Layout effects, so the first paint after hydration is the project and not
+  // the store's placeholder page.
+  useLayoutEffect(() => {
     hydrateProject(
       initialProject.pages.map((page) => ({
         id: page.id,
@@ -126,9 +146,7 @@ export default function WireEditor({
     );
   }, [hydrateProject, initialProject.pages, initialProject.tabs]);
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-
+  useLayoutEffect(() => {
     try {
       const raw = window.localStorage.getItem(getWireLayoutStorageKey(wireId));
       // An empty layout still runs, so a project opened after another one
@@ -140,6 +158,10 @@ export default function WireEditor({
     // An agent may have arranged the canvas while this browser was away.
     if (initialArrangement) applyCanvasArrangement(initialArrangement);
   }, [applyCanvasArrangement, hydratePageLayout, initialArrangement, wireId]);
+
+  // The last title the server sent, so only a change made elsewhere is applied.
+  const setProjectTitle = use(ProjectChromeContext)?.setProjectTitle;
+  const serverTitleRef = useRef(initialProject.projectTitle);
 
   // An MCP agent writes pages from outside this tab. Polling while the tab is
   // visible shows those writes live without a reload; a hidden tab skips its
@@ -157,21 +179,32 @@ export default function WireEditor({
 
     const poll = async () => {
       if (inFlight || document.visibilityState !== "visible") return;
+      const { pendingSaveCount: savesPending, savesStarted: savesBefore } = useEditorStore.getState();
+      // The server could read the row before the save lands and answer after,
+      // which the check below cannot see. The next tick asks again.
+      if (savesPending > 0) return;
       inFlight = true;
-      const savesBefore = useEditorStore.getState().savesStarted;
       try {
         const response = await fetch(
           `/api/projects/${wireId}/pages?since=${encodeURIComponent(cursor)}`,
           { cache: "no-store" },
         );
         if (!response.ok) return;
-        const payload = (await response.json()) as ServerPageChanges & { cursor: string };
+        const payload = (await response.json()) as ServerPageChanges & {
+          cursor: string;
+          projectTitle: string;
+        };
         // A poll that overlapped a save may carry the page from before it, and
         // applying that would undo the edit. Keep the old cursor then, so the
         // next poll asks for these changes again.
         const { pendingSaveCount, savesStarted } = useEditorStore.getState();
         if (pendingSaveCount > 0 || savesStarted !== savesBefore) return;
         cursor = payload.cursor;
+        // A new project gets its title from a model a moment after it opens.
+        if (payload.projectTitle !== serverTitleRef.current) {
+          serverTitleRef.current = payload.projectTitle;
+          setProjectTitle?.(payload.projectTitle);
+        }
         if (payload.changed.length > 0) lastChangeAt = Date.now();
         applyServerPageChanges(payload);
         // After the pages, so an arrangement can place a page the agent just added.
@@ -214,7 +247,7 @@ export default function WireEditor({
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("focus", wake);
     };
-  }, [applyCanvasArrangement, applyServerPageChanges, pagesLoadedAt, wireId]);
+  }, [applyCanvasArrangement, applyServerPageChanges, pagesLoadedAt, setProjectTitle, wireId]);
 
   useEffect(() => {
     const load = async () => {
@@ -229,10 +262,11 @@ export default function WireEditor({
       }
     };
 
-    void load();
+    const cancelFirstLoad = whenIdle(() => void load());
     const intervalId = window.setInterval(load, COMMENT_SYNC_INTERVAL_MS);
     document.addEventListener("visibilitychange", load);
     return () => {
+      cancelFirstLoad();
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", load);
     };
@@ -279,8 +313,14 @@ export default function WireEditor({
         body: JSON.stringify({ opened: true }),
       }).catch(() => undefined);
     };
-    send(useEditorStore.getState().activeTabId);
-    return useEditorStore.subscribe((state) => send(state.activeTabId));
+    const cancelFirstSend = whenIdle(() => send(useEditorStore.getState().activeTabId));
+    const unsubscribe = useEditorStore.subscribe((state, previous) => {
+      if (state.activeTabId !== previous.activeTabId) send(state.activeTabId);
+    });
+    return () => {
+      cancelFirstSend();
+      unsubscribe();
+    };
   }, [wireId]);
 
   // Picking a new element opens its properties, as selecting a layer does in
@@ -296,10 +336,6 @@ export default function WireEditor({
       }),
     [],
   );
-
-  useEffect(() => {
-    router.prefetch("/");
-  }, [router]);
 
   const pagesPanel = (
     <PagesPanel
@@ -336,6 +372,7 @@ export default function WireEditor({
 
   return (
     <>
+      <TailwindCompiler />
       <div className="fixed inset-0 z-[200] hidden items-center justify-center bg-background/85 p-4 backdrop-blur-sm max-[755px]:flex">
         <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl">
           <h2 className="text-lg font-semibold text-foreground">Larger screen required</h2>
@@ -423,6 +460,7 @@ export default function WireEditor({
               <WirePromptSidebar
                 wireId={wireId}
                 initialModelName={initialModelName}
+                initialEnabledModelIds={initialEnabledModelIds}
                 initialMessages={initialMessages}
                 focusRequestKey={promptFocusRequestKey}
               />

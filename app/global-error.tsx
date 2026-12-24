@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect } from "react";
-import { Button } from "@/components/ui/button";
 import { logger } from "@/lib/logger";
+
+/** Plain buttons: this file ships on every page, and the Button component would bring its styling libraries along. */
+const BUTTON = "h-9 rounded-md px-4 text-sm font-medium";
 
 export default function GlobalError({
   error,
@@ -26,16 +28,16 @@ export default function GlobalError({
               reloading the app.
             </p>
             <div className="mt-4 flex justify-center gap-2">
-              <Button type="button" variant="outline" onClick={() => reset()}>
+              <button type="button" className={`${BUTTON} border border-border`} onClick={() => reset()}>
                 Reset
-              </Button>
-              <Button
+              </button>
+              <button
                 type="button"
-                variant="default"
+                className={`${BUTTON} bg-primary text-primary-foreground`}
                 onClick={() => window.location.reload()}
               >
                 Reload
-              </Button>
+              </button>
             </div>
           </div>
         </main>

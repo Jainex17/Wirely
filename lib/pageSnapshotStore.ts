@@ -20,8 +20,10 @@ interface SnapshotRecord {
   savedAt: number;
 }
 
-// Bumped when a change to how snapshots are drawn should redraw old ones.
-const SNAPSHOT_VERSION = 1;
+// Bumped when old snapshots should be redrawn. The key hashes the page as
+// stored, before it is sanitized and compiled, so bump it for a change to
+// lib/canvasHtml.ts, lib/iframeSecurity.ts, or the Tailwind version too.
+const SNAPSHOT_VERSION = 2;
 const DB_NAME = "wirely-page-snapshots";
 const STORE = "snapshots";
 const MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;

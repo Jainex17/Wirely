@@ -1,41 +1,14 @@
-import { NextResponse } from "next/server";
-import { generateText } from "ai";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
-import { createProject, listProjectsForUser } from "@/lib/db/queries/projects";
+import { after, NextResponse } from "next/server";
+import { createProject, listProjectsForUser, replaceProjectTitle } from "@/lib/db/queries/projects";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
-import { getUserAiSettingsForGeneration } from "@/lib/db/queries/users";
-import { getKeyForWireModel, getLanguageModel } from "@/lib/wireProviderClient";
-import {
-  isWireModelName,
-  resolveFastWireModelForStage,
-  type WireModelName,
-} from "@/lib/wireModels";
-
-const TITLE_MODEL_NAME = "gemini-3.5-flash-lite";
-
-/**
- * A broken server key fails identically on every project creation, so the full
- * stack is logged once per process rather than on each request.
- */
-let loggedServerTitleKeyFailure = false;
+import { isWireModelName } from "@/lib/wireModels";
 
 type CreateProjectRequestBody = {
   title?: string | null;
   prompt?: string | null;
   model?: string | null;
-};
-
-const cleanTitle = (value: string) => {
-  const normalized = value
-    .replace(/["'`]/g, "")
-    .replace(/[_\-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!normalized) return "";
-  return normalized.slice(0, 60).trim();
 };
 
 const TITLE_MAX_WORDS = 6;
@@ -94,81 +67,6 @@ export const fallbackTitleFromPrompt = (prompt: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
 
-/**
- * Names a project from its opening prompt.
- *
- * Uses the model the user picked, on their own key, so a title costs them the
- * same as any other call and nothing to the maintainer. Falls back through:
- * their key, the server Google key, then a title derived from the prompt text.
- * A missing key is normal, not an error, so only a real failure is logged.
- */
-// The user waits on a spinner until the project exists, and the prompt text
-// is an acceptable title, so a slow or rate-limited provider gets one short try.
-const titleCallLimits = () => ({ maxRetries: 0, abortSignal: AbortSignal.timeout(2_500) });
-
-const generateProjectTitle = async (
-  prompt: string,
-  { userId, modelName }: { userId: string; modelName: WireModelName | null },
-) => {
-  const trimmedPrompt = prompt.trim();
-  if (!trimmedPrompt) return "Untitled Project";
-
-  const system =
-    "You create concise project titles. Return only one plain text title, 2 to 6 words, no punctuation except apostrophes.";
-  const titlePrompt = `Prompt:\n${trimmedPrompt}\n\nShort project title:`;
-
-  const readTitle = (text: string | undefined) =>
-    cleanTitle((text ?? "").split("\n")[0] ?? "");
-
-  if (modelName) {
-    try {
-      const keys = await getUserAiSettingsForGeneration(userId);
-      // A cheap model from the same provider: a title does not need the good one.
-      const fastModel = resolveFastWireModelForStage(modelName);
-      if (keys && getKeyForWireModel(fastModel, keys)) {
-        const result = await generateText({
-          model: getLanguageModel({ modelName: fastModel, ...keys }),
-          system,
-          prompt: titlePrompt,
-          ...titleCallLimits(),
-        });
-        const title = readTitle(result.text);
-        if (title) return title;
-      }
-    } catch (error) {
-      logger.error("projects_title_generation_failed", { error });
-    }
-  }
-
-  const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  if (!googleApiKey) {
-    return fallbackTitleFromPrompt(trimmedPrompt);
-  }
-
-  try {
-    const provider = createGoogleGenerativeAI({ apiKey: googleApiKey });
-    const result = await generateText({
-      model: provider(TITLE_MODEL_NAME),
-      system,
-      prompt: titlePrompt,
-      ...titleCallLimits(),
-    });
-
-    const title = readTitle(result.text);
-    if (!title) return fallbackTitleFromPrompt(trimmedPrompt);
-    return title;
-  } catch (error) {
-    if (!loggedServerTitleKeyFailure) {
-      loggedServerTitleKeyFailure = true;
-      logger.error("projects_title_generation_failed", {
-        error,
-        hint: "Server GOOGLE_GENERATIVE_AI_API_KEY is unusable. Titles fall back to the prompt text until it is fixed.",
-      });
-    }
-    return fallbackTitleFromPrompt(trimmedPrompt);
-  }
-};
-
 export async function GET() {
   try {
     const sessionUser = await getRequestSessionUser();
@@ -206,14 +104,26 @@ export async function POST(request: Request) {
       typeof body.model === "string" && isWireModelName(body.model)
         ? body.model
         : null;
-    const title =
-      explicitTitle ??
-      (await generateProjectTitle(prompt, {
-        userId: sessionUser.id,
-        modelName: requestedModel,
-      }));
+    const title = explicitTitle ?? fallbackTitleFromPrompt(prompt);
 
     const created = await createProject(sessionUser.id, title);
+
+    // The user is waiting to open the project, so the model names it after the
+    // response. The open editor picks the new title up on its next poll.
+    if (!explicitTitle && prompt.trim()) {
+      after(async () => {
+        try {
+          const { generateProjectTitle } = await import("@/lib/generateProjectTitle");
+          const generated = await generateProjectTitle(prompt, {
+            userId: sessionUser.id,
+            modelName: requestedModel,
+          });
+          if (generated) await replaceProjectTitle(created.project.id, title, generated);
+        } catch (error) {
+          logger.error("projects_title_update_failed", { error });
+        }
+      });
+    }
 
     return NextResponse.json(
       {

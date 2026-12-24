@@ -112,7 +112,10 @@ bun run dev
 ```
 
 Open http://localhost:3000. `.env.example` lists every setting. For
-`USER_API_KEY_MASTER_SECRET_BASE64`, run `openssl rand -base64 32`. Point your agent at
+`USER_API_KEY_MASTER_SECRET_BASE64`, run `openssl rand -base64 32`. `CLERK_JWT_KEY` is optional. It
+holds the "JWKS Public Key" from your Clerk dashboard, so the server checks sessions without
+asking Clerk for that key. Replace it whenever you rotate the key in Clerk, or every sign-in fails.
+Point your agent at
 `http://localhost:3000/api/mcp` to use your local copy.
 
 ## Contributing

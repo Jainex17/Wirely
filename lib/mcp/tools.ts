@@ -44,7 +44,8 @@ import { createProjectTabForUser, getProjectTabState } from "@/lib/db/queries/ta
 import { TAB_NAME_MAX_CHARS } from "@/lib/projectTabs";
 import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
 import { logger } from "@/lib/logger";
-import { arrangementRowsSchema, checkArrangementPages, mergeTabArrangement } from "@/lib/canvasArrangement";
+import { arrangementRowsSchema } from "@/lib/mcp/arrangementSchema";
+import { checkArrangementPages, mergeTabArrangement } from "@/lib/canvasArrangement";
 import { buildVisualLintReport, describeWrite } from "@/lib/mcp/diagnostics";
 import type { ToolCallResult } from "@/lib/mcp/protocol";
 import { fail, succeed, text } from "@/lib/mcp/results";

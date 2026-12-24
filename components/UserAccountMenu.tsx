@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertDialog,
@@ -46,10 +46,6 @@ export default function UserAccountMenu({
   const router = useRouter();
   const [isLogoutConfirmOpen, setIsLogoutConfirmOpen] = useState(false);
 
-  useEffect(() => {
-    router.prefetch(profileHref);
-  }, [profileHref, router]);
-
   const name = user.name ?? user.email ?? "User";
   const initials = name
     .split(" ")
@@ -71,6 +67,7 @@ export default function UserAccountMenu({
           <button
             type="button"
             aria-label={`Account menu for ${name}`}
+            onPointerEnter={() => router.prefetch(profileHref)}
             className="flex items-center rounded-full p-0.5 transition-colors hover:bg-muted/40"
           >
             {user.avatarUrl ? (

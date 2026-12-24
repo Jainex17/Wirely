@@ -7,6 +7,7 @@ import {
   checkArrangementPages,
   layoutArrangement,
   mergeTabArrangement,
+  readSavedArrangement,
   rowsArrangedSince,
 } from "@/lib/canvasArrangement";
 
@@ -131,5 +132,36 @@ describe("rowsArrangedSince", () => {
     expect(rowsArrangedSince(rows, null)).toEqual(rows);
     const legacy = [[{ pageIds: ["a1"] }]];
     expect(rowsArrangedSince(legacy, "2026-11-09T14:30:00.000Z")).toEqual(legacy);
+  });
+});
+
+describe("readSavedArrangement", () => {
+  const saved = {
+    arrangedAt: "2026-12-01T00:00:00.000Z",
+    rows: [[{ name: "Onboarding", pageIds: ["m1", "m2"], at: "2026-12-01T00:00:00.000Z" }, { pageIds: ["d1"] }]],
+  };
+
+  it("reads back what the editor saved, group times included", () => {
+    expect(readSavedArrangement(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+  });
+
+  it("rejects a layout the editor could not have written", () => {
+    const withRows = (rows: unknown) => ({ ...saved, rows });
+    for (const value of [
+      null,
+      "text",
+      [],
+      { rows: saved.rows },
+      withRows([]),
+      withRows([[]]),
+      withRows("nope"),
+      withRows([[{ pageIds: [] }]]),
+      withRows([[{ pageIds: [7] }]]),
+      withRows([[{ pageIds: ["m1"], name: 4 }]]),
+      withRows([[{ pageIds: ["m1"], name: "x".repeat(81) }]]),
+      withRows([[null]]),
+    ]) {
+      expect(readSavedArrangement(value)).toBeNull();
+    }
   });
 });

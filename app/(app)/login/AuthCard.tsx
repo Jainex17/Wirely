@@ -1,8 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { Suspense } from "react";
 import { SignIn, SignUp } from "@clerk/nextjs";
 import WirelyMark from "@/components/icons/WirelyMark";
+import { Skeleton } from "@/components/ui/skeleton";
+import { authPageReturnPath } from "@/lib/auth/loginRedirect";
 
 // Clerk's own card is flattened so this page's card frames it, and its colors
 // read from the app's tokens. The headings come from the localization on
@@ -46,13 +50,47 @@ const APPEARANCE = {
   },
 } as const;
 
+/** Stands in for Clerk's form until its script has loaded, so the card does not open empty. */
+const FORM_SKELETON = (
+  <div aria-hidden className="flex flex-col gap-4">
+    <Skeleton className="h-8 w-44" />
+    <Skeleton className="h-4 w-full" />
+    <Skeleton className="mt-3 h-11 w-full" />
+    <Skeleton className="h-11 w-full" />
+    <Skeleton className="h-11 w-full" />
+  </div>
+);
+
+function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
+  const nextPath = authPageReturnPath(useSearchParams());
+  return mode === "sign-in" ? (
+    <SignIn
+      routing="hash"
+      signUpUrl="/sign-up"
+      forceRedirectUrl={nextPath}
+      signUpForceRedirectUrl={nextPath}
+      appearance={APPEARANCE}
+      fallback={FORM_SKELETON}
+    />
+  ) : (
+    <SignUp
+      routing="hash"
+      signInUrl="/login"
+      forceRedirectUrl={nextPath}
+      signInForceRedirectUrl={nextPath}
+      appearance={APPEARANCE}
+      fallback={FORM_SKELETON}
+    />
+  );
+}
+
 /**
  * The sign-in and sign-up card: the Wirely mark over Clerk's prebuilt form,
  * which carries Google and, once enabled in the Clerk dashboard, email with
  * password, plus verification and password reset. Hash routing keeps every
  * step on one path, including the OAuth callback.
  */
-export default function AuthCard({ mode, nextPath }: { mode: "sign-in" | "sign-up"; nextPath: string }) {
+export default function AuthCard({ mode }: { mode: "sign-in" | "sign-up" }) {
   return (
     // The settings modal looks for this, see app/@modal/(.)setting/SettingsModalFrame.tsx.
     <main
@@ -64,23 +102,10 @@ export default function AuthCard({ mode, nextPath }: { mode: "sign-in" | "sign-u
           <WirelyMark className="size-7" />
           Wirely
         </Link>
-        {mode === "sign-in" ? (
-          <SignIn
-            routing="hash"
-            signUpUrl="/sign-up"
-            forceRedirectUrl={nextPath}
-            signUpForceRedirectUrl={nextPath}
-            appearance={APPEARANCE}
-          />
-        ) : (
-          <SignUp
-            routing="hash"
-            signInUrl="/login"
-            forceRedirectUrl={nextPath}
-            signInForceRedirectUrl={nextPath}
-            appearance={APPEARANCE}
-          />
-        )}
+        {/* The query is only known in the browser, since the page is static. */}
+        <Suspense fallback={FORM_SKELETON}>
+          <AuthForm mode={mode} />
+        </Suspense>
       </div>
     </main>
   );

@@ -86,7 +86,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Page not found." }, { status: 404 });
     }
 
-    return NextResponse.json({ page });
+    // The editor already holds what it saved, so the HTML is not sent back.
+    return NextResponse.json({ success: true });
   } catch (error) {
     logger.error("projects_pages_update_failed", { error });
     return NextResponse.json({ error: "Failed to update page." }, { status: 500 });
@@ -118,7 +119,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
       );
     }
 
-    return NextResponse.json({ success: true, page: result.deleted });
+    return NextResponse.json({ success: true });
   } catch (error) {
     logger.error("projects_pages_delete_failed", { error });
     return NextResponse.json({ error: "Failed to delete page." }, { status: 500 });
