@@ -59,7 +59,7 @@ export async function POST(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Send a name and html." }, { status: 400 });
     }
     const saved = await saveProjectComponent(
-      { projectId, userId: sessionUser.id },
+      projectId,
       { name: name.trim(), html, createOnly: true },
     );
     if (!saved.ok) return NextResponse.json({ error: saved.error }, { status: 400 });

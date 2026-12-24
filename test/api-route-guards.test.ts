@@ -24,6 +24,8 @@ describe("api route guard coverage", () => {
       "app/api/projects/[projectId]/comments/route.ts",
       "app/api/projects/[projectId]/activity/route.ts",
       "app/api/projects/[projectId]/memory/route.ts",
+      "app/api/projects/[projectId]/components/route.ts",
+      "app/api/projects/[projectId]/components/[componentId]/route.ts",
       "app/api/projects/[projectId]/import/route.ts",
       "app/api/projects/[projectId]/comments/[commentId]/route.ts",
       "app/api/share/projects/[token]/comments/route.ts",

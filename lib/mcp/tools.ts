@@ -1311,7 +1311,7 @@ const setComponent: ToolHandler = async (userId, args) => {
 
   let saved: Awaited<ReturnType<typeof saveProjectComponent>>;
   try {
-    saved = await saveProjectComponent(owner, {
+    saved = await saveProjectComponent(project.id, {
       name,
       html,
       codePath: codePath === undefined ? undefined : codePath || null,

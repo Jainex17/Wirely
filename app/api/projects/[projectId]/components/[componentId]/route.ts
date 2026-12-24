@@ -34,7 +34,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Send copyHtml and partKey." }, { status: 400 });
     }
     const saved = await applyCopyPart(
-      { projectId, userId: sessionUser.id },
+      projectId,
       { componentId, copyHtml, partKey },
     );
     if (!saved.ok) return NextResponse.json({ error: saved.error }, { status: 409 });

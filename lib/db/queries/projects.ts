@@ -318,7 +318,7 @@ export const listProjectPageChangesForUser = async ({
  * HTML, so an editor saving a page it loaded before a component changed, or a
  * restored version, cannot bring the old component back.
  */
-const finishPageHtml = async (projectId: string, html: string, tokens: DesignTokens | null) =>
+export const finishPageHtml = async (projectId: string, html: string, tokens: DesignTokens | null) =>
   applyDesignTokens(
     syncComponents(html, await getReferencedComponents(projectId, html), PAGE_HTML_MAX_CHARS),
     tokens,

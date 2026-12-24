@@ -9,27 +9,19 @@ import {
   MAX_COMPONENTS_PER_PROJECT,
   prepareComponent,
   pushPart,
-  syncComponents,
 } from "@/lib/components";
 import { getDb } from "@/lib/db/client";
-import { getAgentBaseline, setAgentBaseline } from "@/lib/db/queries/agentState";
+import { getDesignTokens, setAgentBaseline } from "@/lib/db/queries/agentState";
 import {
   type ComponentRow,
   getProjectComponent,
-  getReferencedComponents,
   insertProjectComponent,
   updateProjectComponent,
 } from "@/lib/db/queries/components";
-import { getProjectPageForUser, updateProjectPageForUser } from "@/lib/db/queries/projects";
-import { projectPages } from "@/lib/db/schema";
-import { PAGE_HTML_MAX_CHARS } from "@/lib/types";
+import { finishPageHtml, getProjectPageById } from "@/lib/db/queries/projects";
+import { projectPageAgentBaselines, projectPages } from "@/lib/db/schema";
 
 const WRITE_ATTEMPTS = 4;
-
-interface Owner {
-  projectId: string;
-  userId: string;
-}
 
 export interface UpdatedPage {
   id: string;
@@ -51,62 +43,76 @@ export type SaveComponentResult =
     }
   | { ok: false; error: string };
 
+/** Pages written at once. The database pool has five connections. */
+const PAGE_WRITERS = 4;
+
 /**
  * Brings every page's copies up to date. Each page is written only if it still
  * holds the HTML the update was made from, so an edit made meanwhile is never
- * lost. Safe to run again after a crash: pages already done are skipped.
+ * lost. Safe to run again after a crash: pages already done are skipped. Like a
+ * token change it leaves no page version, since restoring one would bring the
+ * copies up to date again.
  */
-const updatePagesWithCopies = async ({ projectId, userId }: Owner) => {
-  const rows = await getDb()
-    .select({ id: projectPages.id })
-    .from(projectPages)
-    .where(and(eq(projectPages.projectId, projectId), like(projectPages.htmlContent, `%${COMPONENT_ATTRIBUTE}%`)))
-    .orderBy(asc(projectPages.sortOrder));
-
-  const sync = async (html: string) =>
-    syncComponents(html, await getReferencedComponents(projectId, html), PAGE_HTML_MAX_CHARS);
+const updatePagesWithCopies = async (projectId: string) => {
+  const db = getDb();
+  const [rows, tokens] = await Promise.all([
+    db
+      .select({
+        id: projectPages.id,
+        title: projectPages.title,
+        htmlContent: projectPages.htmlContent,
+        baseline: projectPageAgentBaselines.htmlContent,
+      })
+      .from(projectPages)
+      .leftJoin(projectPageAgentBaselines, eq(projectPageAgentBaselines.pageId, projectPages.id))
+      .where(and(eq(projectPages.projectId, projectId), like(projectPages.htmlContent, `%${COMPONENT_ATTRIBUTE}%`)))
+      .orderBy(asc(projectPages.sortOrder)),
+    getDesignTokens(projectId),
+  ]);
 
   const pages: UpdatedPage[] = [];
   const pending: string[] = [];
-  for (const { id: pageId } of rows) {
+  const updatePage = async ({ id, title, htmlContent, baseline }: (typeof rows)[number]) => {
     // The agent's record of what it last wrote moves too, or it would be told
-    // the user changed every copy by hand. First, so a crash in between leaves
-    // the page to do and not a false report.
-    const baseline = await getAgentBaseline(pageId);
-    if (baseline !== null) {
-      const next = await sync(baseline);
-      if (next !== baseline) await setAgentBaseline(pageId, next);
+    // the user changed every copy by hand.
+    if (baseline) {
+      const next = await finishPageHtml(projectId, baseline, tokens);
+      if (next !== baseline) await setAgentBaseline(id, next, baseline);
     }
-
-    for (let attempt = 1; ; attempt += 1) {
-      const page = await getProjectPageForUser({ projectId, pageId, userId });
-      if (!page || (await sync(page.htmlContent)) === page.htmlContent) break;
-      const updated = await updateProjectPageForUser({
-        projectId,
-        pageId,
-        userId,
-        htmlContent: page.htmlContent,
-        expectedHtmlContent: page.htmlContent,
-      });
+    let current: string | undefined = htmlContent;
+    for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      if (current === undefined) return;
+      const next = await finishPageHtml(projectId, current, tokens);
+      if (next === current) return;
+      const [updated] = await db
+        .update(projectPages)
+        .set({ htmlContent: next, updatedAt: new Date() })
+        .where(and(eq(projectPages.id, id), eq(projectPages.htmlContent, current)))
+        .returning({ id: projectPages.id, title: projectPages.title, htmlContent: projectPages.htmlContent });
       if (updated) {
-        pages.push({ id: updated.id, title: updated.title, htmlContent: updated.htmlContent });
-        break;
+        pages.push(updated);
+        return;
       }
-      if (attempt === WRITE_ATTEMPTS) {
-        pending.push(page.title);
-        break;
-      }
+      current = (await getProjectPageById(id))?.htmlContent;
     }
-  }
+    pending.push(title);
+  };
+
+  const queue = [...rows];
+  await Promise.all(
+    Array.from({ length: PAGE_WRITERS }, async () => {
+      for (let row = queue.shift(); row; row = queue.shift()) await updatePage(row);
+    }),
+  );
   return { pages, pending };
 };
 
 /**
- * Creates the component or changes the one with that name. Callers check that
- * the user owns the project. `createOnly` refuses a name that is taken.
+ * Creates the component or changes the one with that name. `createOnly` refuses
+ * a name that is taken. Callers check ownership.
  */
 export const saveProjectComponent = async (
-  owner: Owner,
+  projectId: string,
   {
     name,
     html,
@@ -121,7 +127,7 @@ export const saveProjectComponent = async (
     };
   }
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
-    const current = await getProjectComponent(owner.projectId, { name });
+    const current = await getProjectComponent(projectId, { name });
     if (current && createOnly) return { ok: false, error: `There is already a component named "${current.name}".` };
     if (!current && html === undefined) return { ok: false, error: `There is no component named "${name}" yet. Send its html.` };
 
@@ -133,7 +139,7 @@ export const saveProjectComponent = async (
 
     const saved = current
       ? await updateProjectComponent(current, { html: prepared.html, codePath })
-      : await insertProjectComponent({ projectId: owner.projectId, name, html: prepared.html, codePath });
+      : await insertProjectComponent({ projectId, name, html: prepared.html, codePath });
     if (saved === "full") {
       return { ok: false, error: `A project holds up to ${MAX_COMPONENTS_PER_PROJECT} components. Delete one to add another.` };
     }
@@ -143,19 +149,19 @@ export const saveProjectComponent = async (
       component: saved,
       created: !current,
       removedParts: prepared.removedParts,
-      ...(await updatePagesWithCopies(owner)),
+      ...(await updatePagesWithCopies(projectId)),
     };
   }
   return { ok: false, error: "The component kept changing while saving. Try again." };
 };
 
-/** Takes one element's text and attributes from a copy into the component, and so into every other copy. */
+/** Takes one element's text and attributes from a copy into the component, and so into every other copy. Callers check ownership. */
 export const applyCopyPart = async (
-  owner: Owner,
+  projectId: string,
   { componentId, copyHtml, partKey }: { componentId: string; copyHtml: string; partKey: string },
 ): Promise<SaveComponentResult> => {
   for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
-    const current = await getProjectComponent(owner.projectId, { id: componentId });
+    const current = await getProjectComponent(projectId, { id: componentId });
     if (!current) return { ok: false, error: "Component not found." };
     const next = pushPart(current.html, copyHtml, partKey);
     if (next === null) return { ok: false, error: "The component no longer has this element." };
@@ -168,7 +174,7 @@ export const applyCopyPart = async (
       component: saved,
       created: false,
       removedParts: 0,
-      ...(await updatePagesWithCopies(owner)),
+      ...(await updatePagesWithCopies(projectId)),
     };
   }
   return { ok: false, error: "The component kept changing while saving. Try again." };

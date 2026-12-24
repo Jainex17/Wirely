@@ -51,6 +51,14 @@ export default function CanvasDocsPage() {
         <li>A page&apos;s history lists earlier versions you can go back to.</li>
       </ul>
 
+      <h2>Reuse a component</h2>
+      <p>
+        Pick a nav, a footer, or a card and choose <strong>Create component</strong>, or ask your
+        agent to make one. Put copies on any page from the Components folder. A change to the
+        component reaches every copy, and each copy keeps the text, links, and styles you changed
+        in it. To change what is inside one copy, choose <strong>Detach</strong> first.
+      </p>
+
       <h2>Send one element to your agent</h2>
       <p>
         Pick an element and copy its link. Paste the link into your agent with the change you
