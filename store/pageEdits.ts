@@ -6,14 +6,24 @@
  */
 import { toast } from "@/components/ui/sonner";
 import { assetArtboardHtml, assetImageMarkup, type DraggedAsset } from "@/lib/assetDrag";
+import {
+  detachCopy,
+  findBrokenCopy,
+  findCopy,
+  listCopies,
+  type ProjectComponent,
+  renderCopy,
+  replaceNode,
+} from "@/lib/components";
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
 import { freezeElement } from "@/lib/nodeFreeze";
-import { stampNodeIds } from "@/lib/pageNodes";
+import { findNodeSpan, getNodeHtml, stampNodeIds } from "@/lib/pageNodes";
 import {
   appendToPage,
   carryIconStylesheet,
   copyNode,
+  copyNodeMarkup,
   type DropTarget,
   duplicateNode,
   insertAtNode,
@@ -69,9 +79,18 @@ const persistPagesHtml = async (
 interface CommitOptions {
   /** False keeps the edit out of undo, for the id stamping save and for undo itself. */
   record?: boolean;
+  /** True for an edit that renders a copy afresh, which may change its layout. */
+  allowLayoutChange?: boolean;
   failureMessage?: string;
   invalidMessage?: string;
 }
+
+/** Ids of the components the store holds, as copies spell them. */
+const knownComponentIds = () =>
+  new Set(useEditorStore.getState().components.map((component) => component.id.toLowerCase()));
+
+const findComponent = (componentId: string) =>
+  useEditorStore.getState().components.find((component) => component.id.toLowerCase() === componentId);
 
 /**
  * Applies an edit to each listed page's current HTML, stamped so node ids
@@ -84,6 +103,7 @@ export const commitPagesEdit = (
   edits: Record<string, (html: string) => string | null>,
   {
     record = true,
+    allowLayoutChange = false,
     failureMessage = "Could not save the change. Try again.",
     invalidMessage = "This element changed on the frame. Pick it again.",
   }: CommitOptions = {},
@@ -93,9 +113,17 @@ export const commitPagesEdit = (
   for (const [pageId, edit] of Object.entries(edits)) {
     const before = state.pages.find((page) => page.id === pageId)?.iframeHtml;
     if (before === undefined) return null;
-    const after = edit(stampNodeIds(before));
+    const source = stampNodeIds(before);
+    const after = edit(source);
     if (after === null) {
       toast.error(invalidMessage);
+      return null;
+    }
+    // Only new edits are checked. Undo and redo go unrecorded and put back a
+    // state the page already had, layout changes from a reset included.
+    const broken = record && !allowLayoutChange ? findBrokenCopy(source, after, knownComponentIds()) : null;
+    if (broken) {
+      toast.error(`This is a copy of "${findComponent(broken)?.name}". Detach it to change its layout.`);
       return null;
     }
     changes.push({ pageId, before, after });
@@ -191,9 +219,17 @@ const selectNew = (pageId: string, nodeId: string, tag: string) => {
 /**
  * The element as markup that renders the same on any page, read from how the
  * canvas drew it. Null when the page is not drawn yet or the element is gone.
+ * A copy's root keeps its own markup instead, so it stays linked.
  */
 const frozenMarkup = (pageId: string, nodeId: string) => {
   const html = pageHtml(pageId);
+  if (html !== null) {
+    const known = knownComponentIds();
+    const isCopyRoot = listCopies(stampNodeIds(html)).some(
+      (copy) => copy.rootId === nodeId && known.has(copy.componentId),
+    );
+    if (isCopyRoot) return copyNodeMarkup(html, nodeId);
+  }
   const frame = getCanvasFrame(pageId);
   return html !== null && frame ? freezeElement(html, nodeId, frame.root) : null;
 };
@@ -387,4 +423,184 @@ export const createAssetPage = async (projectId: string, asset: DraggedAsset, ce
   state.setPagePosition(page.id, { x: center.x - width / 2, y: center.y - height / 2 });
   state.setFocusedPage(page.id);
   state.setPageHtml(page.id, page.htmlContent);
+};
+
+const rootTag = (html: string) => /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(html)?.[1].toLowerCase() ?? "div";
+
+/**
+ * Inserts a copy of a component after the picked element, or at the end of the
+ * focused page when nothing is picked, then picks it.
+ */
+export const insertComponent = (projectId: string, component: ProjectComponent) => {
+  const { selectedNode, focusedPageId, pages } = useEditorStore.getState();
+  const page = pages.find((candidate) => candidate.id === (selectedNode?.pageId ?? focusedPageId));
+  if (!page) {
+    toast.error("Pick a frame first.");
+    return;
+  }
+  if (page.deviceType === "vector") {
+    toast.error("A component cannot go on a vector frame.");
+    return;
+  }
+  // A frame that has a copy also has the icon font the component may draw with.
+  const iconSource = pages.find((candidate) =>
+    listCopies(candidate.iframeHtml ?? "").some((copy) => copy.componentId === component.id.toLowerCase()),
+  )?.iframeHtml;
+  let newId: string | null = null;
+  const next = commitPageEdit(
+    projectId,
+    page.id,
+    (html) => {
+      const markup = renderCopy(component);
+      // Inside a copy would change its layout, so the new one goes after it.
+      const targetId = selectedNode && (findCopy(html, selectedNode.nodeId)?.rootId ?? selectedNode.nodeId);
+      const result = targetId ? insertNode(html, targetId, "after", markup) : appendToPage(html, markup);
+      newId = result?.newId ?? null;
+      if (!result) return null;
+      return iconSource ? carryIconStylesheet(iconSource, result.html) : result.html;
+    },
+    { invalidMessage: "The component cannot go there. Pick another element." },
+  );
+  if (next !== null && newId) selectNew(page.id, newId, rootTag(component.html));
+};
+
+/**
+ * Makes a component from the picked element and turns the element into its
+ * first copy. Returns whether the component was saved.
+ */
+export const createComponent = async (projectId: string, name: string) => {
+  const { selectedNode } = useEditorStore.getState();
+  if (!selectedNode) return false;
+  const { pageId, nodeId } = selectedNode;
+  const html = pageHtml(pageId);
+  const frame = getCanvasFrame(pageId);
+  const markup = html !== null && frame ? freezeElement(html, nodeId, frame.root, true) : null;
+  if (html === null || markup === null) {
+    toast.error("This element changed on the frame. Pick it again.");
+    return false;
+  }
+  const original = getNodeHtml(stampNodeIds(html), nodeId);
+
+  let component: ProjectComponent;
+  try {
+    const response = await fetch(`/api/projects/${projectId}/components`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, html: markup }),
+    });
+    const payload = (await response.json().catch(() => null)) as {
+      component?: ProjectComponent;
+      error?: string;
+    } | null;
+    if (!response.ok || !payload?.component) {
+      toast.error(payload?.error ?? "Could not create the component. Try again.");
+      return false;
+    }
+    component = payload.component;
+  } catch (error) {
+    logger.error("component_create_failed", { projectId, error });
+    toast.error("Could not create the component. Try again.");
+    return false;
+  }
+  const { components, setComponents } = useEditorStore.getState();
+  setComponents([...components.filter((candidate) => candidate.id !== component.id), component]);
+
+  commitPageEdit(
+    projectId,
+    pageId,
+    // An element edited while the request ran is left as the user has it now.
+    (current) =>
+      getNodeHtml(current, nodeId) === original
+        ? replaceNode(current, nodeId, renderCopy(component, { keepIds: true }))
+        : null,
+    { invalidMessage: "The component was saved, but the element changed on the frame, so it is not linked." },
+  );
+  return true;
+};
+
+/** The picked element's copy of a known component, or null. */
+const pickedCopy = () => {
+  const { selectedNode } = useEditorStore.getState();
+  if (!selectedNode) return null;
+  const { pageId, nodeId } = selectedNode;
+  const html = pageHtml(pageId);
+  const copy = html === null ? null : findCopy(stampNodeIds(html), nodeId);
+  const component = copy && findComponent(copy.componentId);
+  return copy?.rootId && component ? { pageId, nodeId, rootId: copy.rootId, copy, component } : null;
+};
+
+/** Resolves once no save is in flight. */
+const savesSettled = () =>
+  new Promise<void>((resolve) => {
+    if (useEditorStore.getState().pendingSaveCount === 0) {
+      resolve();
+      return;
+    }
+    const unsubscribe = useEditorStore.subscribe((state) => {
+      if (state.pendingSaveCount > 0) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+
+/** Takes the picked element's text and attributes into the component, and so into every copy. */
+export const applyPartToAllCopies = async (projectId: string) => {
+  if (!pickedCopy()?.copy.partKey) return;
+  // The server has to see the edits already made, or the pages it answers with would lack them.
+  await savesSettled();
+  const picked = pickedCopy();
+  if (!picked?.copy.partKey) return;
+
+  const { beginSaving, endSaving } = useEditorStore.getState();
+  beginSaving();
+  const { savesStarted } = useEditorStore.getState();
+  let saved: { component: ProjectComponent; pages: Array<{ id: string; htmlContent: string }> };
+  try {
+    const response = await fetch(`/api/projects/${projectId}/components/${picked.component.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ copyHtml: picked.copy.html, partKey: picked.copy.partKey }),
+    });
+    const payload = (await response.json().catch(() => null)) as (typeof saved & { error?: string }) | null;
+    if (!response.ok || !payload?.component) {
+      toast.error(payload?.error ?? "Could not update the copies. Try again.");
+      return;
+    }
+    saved = payload;
+  } catch (error) {
+    logger.error("component_update_failed", { projectId, componentId: picked.component.id, error });
+    toast.error("Could not update the copies. Try again.");
+    return;
+  } finally {
+    endSaving();
+  }
+
+  const state = useEditorStore.getState();
+  state.setComponents(
+    state.components.map((component) => (component.id === saved.component.id ? saved.component : component)),
+  );
+  // A save made since the request is newer than these pages. The poll brings them then.
+  if (state.pendingSaveCount > 0 || state.savesStarted !== savesStarted) return;
+  for (const page of saved.pages) state.setPageHtml(page.id, page.htmlContent);
+};
+
+/** Renders the picked copy again from its component, dropping what was changed in it. */
+export const resetCopy = (projectId: string) => {
+  const picked = pickedCopy();
+  if (!picked) return;
+  const { pageId, nodeId, rootId, component } = picked;
+  const next = commitPageEdit(
+    projectId,
+    pageId,
+    (html) => replaceNode(html, rootId, renderCopy(component, { rootId })),
+    { allowLayoutChange: true },
+  );
+  // The elements inside can get new ids, so a pick that is gone moves to the copy.
+  if (next !== null && !findNodeSpan(next, nodeId)) selectNew(pageId, rootId, rootTag(component.html));
+};
+
+/** Unlinks the picked copy. It keeps its markup. */
+export const detachSelectedCopy = (projectId: string) => {
+  const picked = pickedCopy();
+  if (picked) commitPageEdit(projectId, picked.pageId, (html) => detachCopy(html, picked.rootId));
 };

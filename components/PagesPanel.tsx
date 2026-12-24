@@ -15,6 +15,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import AssetsFolder from "@/components/AssetsFolder";
 import CanvasTabs from "@/components/CanvasTabs";
+import ComponentsFolder from "@/components/ComponentsFolder";
 import { PanelToggle } from "@/components/EditorChrome";
 import { FloatingProjectHeader, ProjectHeader } from "@/components/ProjectChrome";
 import LayerTree from "@/components/LayerTree";
@@ -412,6 +413,7 @@ export default function PagesPanel({
           </>
         )}
       </nav>
+      <ComponentsFolder projectId={projectId} />
       <AssetsFolder projectId={projectId} />
       {footer}
     </aside>

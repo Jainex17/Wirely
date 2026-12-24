@@ -49,6 +49,7 @@ import {
 } from "@/lib/canvasArrangement";
 import type { NodeStyleProperty } from "@/lib/pageNodes";
 import type { ProjectComment } from "@/lib/projectComments";
+import type { ProjectComponent } from "@/lib/components";
 
 export type PageGenerationStatus = "queued" | "generating" | "repairing" | "completed" | "failed";
 
@@ -153,6 +154,8 @@ export interface ProjectState {
   agentEdits: Record<string, AgentEdit>;
   /** Review comments left through the share link, loaded by the editor. */
   comments: ProjectComment[];
+  /** The project's linked components, loaded by the pages panel. */
+  components: ProjectComponent[];
 }
 
 export interface EditorState extends CanvasState, ProjectState {
@@ -184,6 +187,7 @@ export interface EditorState extends CanvasState, ProjectState {
   toggleSelectedPages: (pageIds: string[]) => void;
   setComparePageIds: (pageIds: [string, string] | null) => void;
   setComments: (comments: ProjectComment[]) => void;
+  setComponents: (components: ProjectComponent[]) => void;
   setActiveTool: (tool: CanvasTool) => void;
   setActiveCommentId: (commentId: string | null) => void;
   /** Opens a comment and pans the canvas to its pin, keeping the zoom. */
@@ -280,6 +284,7 @@ const generateEmptyState = (): Pick<
   | "pageStatuses"
   | "agentEdits"
   | "comments"
+  | "components"
 > => ({
   tabs: [PLACEHOLDER_TAB],
   pages: [placeholderPage(PLACEHOLDER_TAB.id)],
@@ -289,6 +294,7 @@ const generateEmptyState = (): Pick<
   pageStatuses: {},
   agentEdits: {},
   comments: [],
+  components: [],
 });
 
 const DEFAULT_CANVAS_STATE: CanvasState = {
@@ -872,6 +878,7 @@ export const useEditorStore = create<EditorState>()(
         })),
       setComparePageIds: (comparePageIds) => set({ comparePageIds }),
       setComments: (comments) => set({ comments }),
+      setComponents: (components) => set({ components }),
       setActiveTool: (activeTool) => set({ activeTool }),
       setActiveCommentId: (activeCommentId) => set({ activeCommentId }),
       focusComment: (commentId) => {
@@ -1241,6 +1248,8 @@ export const useEditorStore = create<EditorState>()(
             ...generateEmptyState(),
             agentEdits,
             comments: state.comments,
+            // A reload of the same project. The Components folder clears them for another.
+            components: state.components,
             tabs,
             activeTabId,
             tabCameras: Object.fromEntries(
