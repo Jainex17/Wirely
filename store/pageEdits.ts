@@ -8,6 +8,7 @@ import { toast } from "@/components/ui/sonner";
 import { assetArtboardHtml, assetImageMarkup, type DraggedAsset } from "@/lib/assetDrag";
 import {
   detachCopy,
+  dropPartKeys,
   findBrokenCopy,
   findCopy,
   listCopies,
@@ -15,6 +16,7 @@ import {
   renderCopy,
   renderFirstCopy,
   replaceNode,
+  syncComponents,
 } from "@/lib/components";
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
@@ -475,7 +477,9 @@ export const createComponent = async (projectId: string, name: string) => {
   const { pageId, nodeId } = selectedNode;
   const html = pageHtml(pageId);
   const frame = getCanvasFrame(pageId);
-  const markup = html !== null && frame ? freezeElement(html, nodeId, frame.root, true) : null;
+  const frozen = html !== null && frame ? freezeElement(html, nodeId, frame.root, true) : null;
+  // Leftover copies of a deleted component inside it share part keys.
+  const markup = frozen && dropPartKeys(frozen);
   if (html === null || markup === null) {
     toast.error("This element changed on the frame. Pick it again.");
     return false;
@@ -551,6 +555,7 @@ interface ComponentChangeAnswer {
   pages: Array<{ id: string; htmlContent: string }>;
   pageCount: number;
   stale: string[];
+  unlinked: string[];
 }
 
 /** Sends a change to a component and shows the pages it reached. Null when it failed, which the user is told. */
@@ -584,6 +589,7 @@ const changeComponent = async (projectId: string, componentId: string, change: R
     state.components.map((component) => (component.id === saved.component.id ? saved.component : component)),
   );
   if (saved.stale.length > 0) toast.error(`Not updated: ${saved.stale.join(", ")}. The frame is too large or kept changing.`);
+  if (saved.unlinked.length > 0) toast.error(`A copy on ${saved.unlinked.join(", ")} was detached to keep its own text.`);
   // A save made since the request is newer than these pages. The poll brings them then.
   if (state.pendingSaveCount === 0 && state.savesStarted === savesStarted) {
     for (const page of saved.pages) state.setPageHtml(page.id, page.htmlContent);
@@ -605,13 +611,27 @@ export const applyPartToAllCopies = async (projectId: string) => {
     return;
   }
   const { component, copy } = picked;
+  const before = new Map(useEditorStore.getState().pages.map((page) => [page.id, page.iframeHtml ?? ""]));
   const saved = await changeComponent(projectId, component.id, { copyHtml: copy.html, partKey: copy.partKey });
   if (!saved || saved.pageCount === 0) return;
+
   // Cmd+Z covers one browser's edits to a frame. This reached every frame, so it has its own way back.
-  const undo = { restoreVersion: saved.component.version - 1 };
+  const undo = async () => {
+    const untouched = saved.pages.filter((page) => pageHtml(page.id) === page.htmlContent);
+    const restored = await changeComponent(projectId, component.id, { restoreVersion: saved.component.version - 1 });
+    if (!restored) return;
+    // A copy that already had this change of its own looks, to the server, like
+    // one that got it from the component, so it was put back too. What the
+    // frame held before tells them apart.
+    const source = { ...restored.component, history: [{ version: component.version, html: component.html }] };
+    for (const page of untouched) {
+      const html = syncComponents(before.get(page.id) ?? "", [source]);
+      if (html && html !== pageHtml(page.id)) commitPageEdit(projectId, page.id, () => html, { record: false });
+    }
+  };
   toast.success(`Updated "${component.name}" on ${saved.pageCount} ${saved.pageCount === 1 ? "frame" : "frames"}.`, {
     duration: 10_000,
-    action: { label: "Undo", onClick: () => void changeComponent(projectId, component.id, undo) },
+    action: { label: "Undo", onClick: () => void undo() },
   });
 };
 
@@ -623,7 +643,7 @@ export const resetCopy = (projectId: string) => {
   const next = commitPageEdit(
     projectId,
     pageId,
-    (html) => replaceNode(html, rootId, renderCopy(component, { rootId })),
+    (html) => replaceNode(html, rootId, renderCopy(component, rootId)),
     { allowLayoutChange: true },
   );
   // The elements inside can get new ids, so a pick that is gone moves to the copy.

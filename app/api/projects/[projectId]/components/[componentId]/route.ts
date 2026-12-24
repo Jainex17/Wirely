@@ -52,6 +52,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       pages: chars > MAX_RESPONSE_HTML_CHARS ? [] : saved.pages.map((page) => ({ id: page.id, htmlContent: page.htmlContent })),
       pageCount: saved.pages.length,
       stale: saved.stale,
+      unlinked: saved.unlinked,
     });
   } catch (error) {
     logger.error("components_update_failed", { error });

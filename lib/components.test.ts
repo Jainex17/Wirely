@@ -152,6 +152,26 @@ describe("syncComponents", () => {
     expect(plain(syncComponents(patched, [third]))).toContain('<a href="/"><i class="bi"></i> Start here</a>');
   });
 
+  it("moves a changed text with the words it replaced", () => {
+    const html = filled();
+    const renamed = must(setNodeText(html, nodeFor(html, "home"), "Overview"));
+    const wrapped = NAV.replace(">Home<", '><svg data-wirely-id="i1"></svg><span data-wirely-id="s1">Home</span><');
+    expect(plain(syncComponents(renamed, [next(wrapped)]))).toContain("<span>Overview</span>");
+
+    const lines = '<p data-wirely-id="r">Hello<br>World</p>';
+    const start = syncComponents(page('<p data-wirely-component="Nav"></p>'), [component(lines)]);
+    const taller = component(lines.replace("Hello", "Big<br>Hello"), 2, [{ version: 1, html: lines }]);
+    expect(plain(syncComponents(start.replace("Hello", "Hi"), [taller]))).toBe(page("<p>Big<br>Hi<br>World</p>"));
+  });
+
+  it("unlinks a copy rather than drop a text the component has no place for", () => {
+    const html = filled();
+    const renamed = must(setNodeText(html, nodeFor(html, "home"), "Overview"));
+    const synced = syncComponents(renamed, [next(NAV.replace(">Home<", '><svg data-wirely-id="i1"></svg><'))]);
+    expect(listCopies(synced)).toEqual([]);
+    expect(synced).toContain(">Overview</a>");
+  });
+
   it("keeps quotes in a merged class and style intact", () => {
     const quoted = `<p data-wirely-id="r" class='a before:content-["x"]' style="font-family: &#x27;Inter&#x27;; gap: 1px">A</p>`;
     const start = syncComponents(page('<p data-wirely-component="Nav"></p>'), [component(quoted)]);
@@ -220,6 +240,15 @@ describe("prepareComponent", () => {
     expect(keyOf(swapped.html, "Pricing")).toBe(keyOf(first, "Pricing"));
     expect(keyOf(swapped.html, "Docs")).not.toBe(keyOf(first, "Home"));
     expect(swapped.removedParts).toBe(1);
+  });
+
+  it("tells images apart by their source", () => {
+    const image = (name: string) => `<img src="https://a.test/${name}.png">`;
+    const first = prepare(`<div>${image("one")}${image("two")}</div>`).html;
+    const keyOf = (html: string, name: string) => new RegExp(`data-wirely-id="([^"]+)" src="https://a.test/${name}.png`).exec(html)?.[1];
+    const grown = prepare(`<div>${image("new")}${image("one")}${image("two")}</div>`, first).html;
+    expect(keyOf(grown, "one")).toBe(keyOf(first, "one"));
+    expect(keyOf(grown, "two")).toBe(keyOf(first, "two"));
   });
 
   it("accepts a component it saved near the size limit", () => {

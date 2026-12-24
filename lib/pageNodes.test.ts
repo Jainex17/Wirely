@@ -131,7 +131,10 @@ describe("node lookups and edits", () => {
     // An inline color would win over a class, so it is the one that changes.
     const inline = '<p data-wirely-id="p1" style="color: rgb(1, 2, 3); gap: 8px">A</p>';
     expect(setNodeColor(inline, "p1", "text", "#FF0000")).toBe(
-      '<p data-wirely-id="p1" style="color: #ff0000; gap: 8px">A</p>',
+      '<p data-wirely-id="p1" style="gap: 8px; color: #ff0000">A</p>',
+    );
+    expect(setNodeColor('<p data-wirely-id="p1" style="background: url(x.png) center">A</p>', "p1", "bg", "#00FF00")).toBe(
+      '<p data-wirely-id="p1" style="background: url(x.png) center; background-color: #00ff00">A</p>',
     );
   });
 });

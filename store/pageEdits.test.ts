@@ -221,6 +221,7 @@ describe("linked components", () => {
         pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }],
         pageCount: 1,
         stale: [],
+        unlinked: [],
       });
     }) as typeof fetch;
     await applyPartToAllCopies("project");
@@ -235,7 +236,7 @@ describe("linked components", () => {
     const sent: unknown[] = [];
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
       sent.push(JSON.parse(String(init?.body)));
-      return Response.json({ component: nav, pages: [], pageCount: 0, stale: [] });
+      return Response.json({ component: nav, pages: [], pageCount: 0, stale: [], unlinked: [] });
     }) as typeof fetch;
     useEditorStore.getState().beginSaving();
     const applied = applyPartToAllCopies("project");
@@ -252,7 +253,7 @@ describe("linked components", () => {
     globalThis.fetch = (async () => {
       useEditorStore.getState().beginSaving();
       useEditorStore.getState().endSaving();
-      return Response.json({ component: nav, pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }], pageCount: 1, stale: [] });
+      return Response.json({ component: nav, pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }], pageCount: 1, stale: [], unlinked: [] });
     }) as unknown as typeof fetch;
     await applyPartToAllCopies("project");
     expect(htmlOf("page-2")).toBe('<p data-wirely-id="p2">Two</p>');

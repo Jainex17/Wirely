@@ -119,6 +119,7 @@ const LINK_ATTRIBUTES = [NODE_ID_ATTRIBUTE, PART_ATTRIBUTE, COMPONENT_ATTRIBUTE]
 
 interface Part {
   tag: string;
+  parent: Part | null;
   nodeId: string | null;
   partKey: string | null;
   /** Every attribute but the three that link a copy. */
@@ -194,6 +195,7 @@ const parseFields = (html: string): Field[] => {
       for (const name of LINK_ATTRIBUTES) attributes.delete(name);
       part = {
         tag: tag.name,
+        parent: open.findLast((entry) => entry.part)?.part ?? null,
         nodeId: readNodeId(tag.attributes),
         partKey,
         attributes,
@@ -305,6 +307,46 @@ const mergeAttributes = (base: Attributes, own: Attributes, next: Attributes) =>
   return merged;
 };
 
+type TextField = Extract<Field, { kind: "text" }>;
+
+/**
+ * Where each text a copy changed goes in the new component: to the run that
+ * still says what the copy's said before, anywhere inside the same element, so
+ * a label survives an icon or a <span> put around it. Else to the same run of
+ * the element, when it still has as many. Null when one has nowhere to go.
+ */
+const placeTexts = (fields: Field[], own: Map<string | null, Part>, base: Map<string | null, Part>) => {
+  const runsByText = new Map<string, TextField[]>();
+  const runsByKey = new Map<string | null, TextField[]>();
+  for (const field of fields) {
+    if (field.kind !== "text") continue;
+    const text = field.part.texts[field.index];
+    runsByText.set(text, [...(runsByText.get(text) ?? []), field]);
+    runsByKey.set(field.part.nodeId, [...(runsByKey.get(field.part.nodeId) ?? []), field]);
+  }
+  const isInside = (part: Part | null, key: string | null) => {
+    for (let at = part; at; at = at.parent) if (at.nodeId === key) return true;
+    return false;
+  };
+  const kept = new Set(partsOf(fields).map((part) => part.nodeId));
+  const placed = new Map<Field, string>();
+  for (const [key, part] of own) {
+    const before = base.get(key)?.texts;
+    // An element the component dropped takes its text along, which the save reports.
+    if (!before || !kept.has(key)) continue;
+    for (const [index, text] of part.texts.entries()) {
+      if (text === before[index]) continue;
+      const runs = runsByKey.get(key) ?? [];
+      const run =
+        runsByText.get(before[index])?.find((field) => !placed.has(field) && isInside(field.part, key)) ??
+        (runs.length === before.length && !placed.has(runs[index]) ? runs[index] : undefined);
+      if (!run) return null;
+      placed.set(run, text);
+    }
+  }
+  return placed;
+};
+
 const byKey = (parts: Part[], key: (part: Part) => string | null) =>
   new Map(parts.flatMap((part) => (key(part) ? [[key(part), part] as const] : [])));
 
@@ -312,9 +354,10 @@ const byKey = (parts: Part[], key: (part: Part) => string | null) =>
  * The component as a copy to put in a page. With `rootId` the copy's elements
  * get ids derived from it, so the same copy rendered into a page and into the
  * agent's baseline of that page gets the same ids. With `keepIds` they keep the
- * component's, for the element the component was just made from.
+ * component's, for the element the component was just made from. Null when a
+ * text the copy changed has no place in the component any more.
  */
-export const renderCopy = (
+const renderMerged = (
   component: Omit<ComponentSource, "history" | "name">,
   { rootId = null, keepIds = false, merge }: {
     rootId?: string | null;
@@ -328,19 +371,16 @@ export const renderCopy = (
 ) => {
   const own = merge && byKey(partsOf(parseFields(merge.copy)), (part) => part.partKey ?? part.nodeId);
   const base = merge && byKey(partsOf(parseFields(merge.base)), (part) => part.nodeId);
+  const fields = parseFields(component.html);
+  const placed = own && base ? placeTexts(fields, own, base) : new Map<Field, string>();
+  if (!placed) return null;
 
-  return renderFields(component.html, parseFields(component.html), (field) => {
+  return renderFields(component.html, fields, (field) => {
     const { part } = field;
     const key = part.nodeId;
     const ownPart = own?.get(key);
     const basePart = base?.get(key);
-    if (field.kind === "text") {
-      // By place in the element, so a changed label survives when the
-      // component puts an icon beside it.
-      const ownText = ownPart?.texts[field.index];
-      const isChanged = ownText !== undefined && ownText !== basePart?.texts[field.index];
-      return basePart && isChanged ? ownText : component.html.slice(field.start, field.end);
-    }
+    if (field.kind === "text") return placed.get(field) ?? component.html.slice(field.start, field.end);
     const isRoot = field.start === 0;
     const derivedId = keepIds ? key : isRoot ? rootId : rootId && hashString(`${rootId}:${key}`).toString(36);
     return openTag(
@@ -355,9 +395,19 @@ export const renderCopy = (
   });
 };
 
+/** A fresh copy of the component. See `renderMerged` for the ids. */
+export const renderCopy = (component: Omit<ComponentSource, "history" | "name">, rootId: string | null = null) =>
+  // Only a merge can fail to render.
+  renderMerged(component, { rootId }) ?? component.html;
+
 /** The element a component was just made from, as its first copy: same ids, and still marked as current. */
 export const renderFirstCopy = (component: Omit<ComponentSource, "history" | "name">, element: string) =>
-  renderCopy(component, { keepIds: true, merge: { copy: element, base: component.html } });
+  renderMerged(component, { keepIds: true, merge: { copy: dropPartKeys(element), base: component.html } }) ??
+  renderCopy(component);
+
+/** An element's markup without part keys a detached copy left in it, so its own ids name its elements. */
+export const dropPartKeys = (html: string) =>
+  html.replace(new RegExp(`\\s${PART_ATTRIBUTE}="[^"]*"`, "g"), "");
 
 interface LinkedElement {
   tag: Tag;
@@ -408,7 +458,8 @@ const findLinkedElements = (html: string): LinkedElement[] => {
  *
  * A copy of a component that is not in `components` is left alone, so a failed
  * read cannot unlink a project's copies, and one that would push the page past
- * `maxChars` stays as it is.
+ * `maxChars` stays as it is. A copy that cannot be brought up to date without
+ * losing something changed in it is unlinked.
  */
 export const syncComponents = (html: string, components: ComponentSource[], maxChars = Infinity) => {
   if (components.length === 0) return html;
@@ -437,7 +488,7 @@ export const syncComponents = (html: string, components: ComponentSource[], maxC
       const component = byName.get(value.toLowerCase());
       if (!component || html.slice(tag.end, closeStart).trim()) continue;
       skipUntil = end;
-      replace(start, end, renderCopy(component, { rootId }));
+      replace(start, end, renderCopy(component, rootId));
       continue;
     }
 
@@ -452,7 +503,9 @@ export const syncComponents = (html: string, components: ComponentSource[], maxC
       : (component.history.find((entry) => entry.version === stamp.version)?.html ?? component.html);
     // Components are never nested, so a copy that holds another was edited.
     const holdsAnother = (elements[index + 1]?.start ?? Infinity) < end;
-    if (holdsAnother || copyLayout(copy) !== componentLayout(base)) {
+    const isEdited = holdsAnother || copyLayout(copy) !== componentLayout(base);
+    const updated = isEdited || isCurrent ? null : renderMerged(component, { rootId, merge: { copy, base } });
+    if (isEdited || (!isCurrent && updated === null)) {
       const attribute = parseAttributes(tag.attributes).spans.get(COMPONENT_ATTRIBUTE);
       const offset = start + 1 + tag.name.length;
       // With the space before it.
@@ -460,7 +513,7 @@ export const syncComponents = (html: string, components: ComponentSource[], maxC
       continue;
     }
     skipUntil = end;
-    if (!isCurrent) replace(start, end, renderCopy(component, { rootId, merge: { copy, base } }));
+    if (updated !== null) replace(start, end, updated);
   }
   pieces.push(html.slice(last));
   return pieces.join("");
@@ -557,12 +610,12 @@ const carryKeys = (next: Part[], previous: Part[]) => {
   const indexOf = new Map([...next, ...previous].map((part) => [part, 0]));
   next.forEach((part, index) => indexOf.set(part, index));
   previous.forEach((part, index) => indexOf.set(part, index));
-  const href = (part: Part) => unquote(part.attributes.get("href")).replace(/^#$/, "");
+  const target = (part: Part) => unquote(part.attributes.get("href") ?? part.attributes.get("src")).replace(/^#$/, "");
   const sameLength = next.length === previous.length;
   const signatures: Array<(part: Part) => string | null> = [
-    (part) => `${part.label}|${href(part)}`,
+    (part) => `${part.label}|${target(part)}`,
     (part) => part.label || null,
-    (part) => href(part) || null,
+    (part) => target(part) || null,
     (part) => (sameLength ? String(indexOf.get(part)) : null),
   ];
   for (const signature of signatures) {
@@ -594,10 +647,6 @@ const isOneElement = (source: string, name: string) => {
   }
   return false;
 };
-
-/** An element's markup without part keys a detached copy left in it, so its own ids name its elements. */
-export const dropPartKeys = (html: string) =>
-  html.replace(new RegExp(`\\s${PART_ATTRIBUTE}="[^"]*"`, "g"), "");
 
 export type PrepareComponentResult =
   | { ok: true; html: string; removedParts: number }

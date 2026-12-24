@@ -1360,6 +1360,12 @@ const setComponent: ToolHandler = async (userId, args) => {
             "Call set_component again with the same html, or make the page smaller.",
         ]
       : []),
+    ...(saved.unlinked.length > 0
+      ? [
+          `Unlinked a copy on ${saved.unlinked.join(", ")}: it has text of its own that the new version has no place for. ` +
+            "It keeps its old markup. Replace it with the placeholder and set that text again to link it.",
+        ]
+      : []),
     ...(element && /\sclass\s*=/i.test(element)
       ? [
           "It uses classes. If they come from this page's own <style>, copies on other pages will look unstyled: " +

@@ -414,13 +414,13 @@ export const setNodeColor = (
   const span = findNodeSpan(html, nodeId);
   if (!span) return null;
 
-  // An inline color would win over the class, so it is changed where it is.
+  // An inline color would win over the class, so it is set inline too, last,
+  // which leaves an image in a `background` shorthand alone.
   const inline = splitDeclarations(unescapeAttribute(getNodeAttribute(html, nodeId, "style") ?? ""));
-  const names = property === "text" ? ["color"] : ["background-color", "background"];
-  const at = inline.findLastIndex((declaration) => names.includes(declarationName(declaration)));
-  if (color !== null && at !== -1) {
-    inline[at] = `${declarationName(inline[at])}: ${color.toLowerCase()}`;
-    return setNodeAttribute(html, nodeId, "style", inline.join("; "));
+  const name = property === "text" ? "color" : "background-color";
+  if (color !== null && inline.some((declaration) => [name, name.split("-")[0]].includes(declarationName(declaration)))) {
+    const rest = inline.filter((declaration) => declarationName(declaration) !== name);
+    return setNodeAttribute(html, nodeId, "style", [...rest, `${name}: ${color.toLowerCase()}`].join("; "));
   }
 
   const openTag = html.slice(span.start, span.openEnd);

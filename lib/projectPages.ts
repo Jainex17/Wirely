@@ -33,6 +33,8 @@ export interface RefreshedPage {
   id: string;
   title: string;
   htmlContent: string;
+  /** What the page held when this started. */
+  previousHtml: string;
   isChanged: boolean;
 }
 
@@ -60,8 +62,10 @@ const refreshPages = async (projectId: string): Promise<RefreshedPage[]> => {
 
   const refresh = async ({ id, title, htmlContent, baseline }: (typeof rows)[number]): Promise<RefreshedPage> => {
     let current = htmlContent;
+    let source = htmlContent;
     let isChanged = false;
     for (let attempt = 0; attempt < WRITE_ATTEMPTS; attempt += 1) {
+      source = current;
       const next = await finishPageHtml(projectId, current);
       if (next === current) break;
       const [updated] = await db
@@ -81,10 +85,10 @@ const refreshPages = async (projectId: string): Promise<RefreshedPage[]> => {
     // given in, so a record that differs from the page gets its ids first, the
     // ones the editor gave the page when the user touched it.
     if (baseline) {
-      const next = baseline === htmlContent ? current : await finishPageHtml(projectId, stampNodeIds(baseline));
+      const next = baseline === source ? current : await finishPageHtml(projectId, stampNodeIds(baseline));
       if (next !== baseline) await setAgentBaseline(id, next, baseline);
     }
-    return { id, title, htmlContent: current, isChanged };
+    return { id, title, htmlContent: current, previousHtml: htmlContent, isChanged };
   };
 
   const pages = new Map<string, RefreshedPage>();
@@ -112,6 +116,8 @@ export type SaveComponentResult =
       pages: RefreshedPage[];
       /** Titles of pages that still hold an older copy: they kept changing, or would pass the size limit. */
       stale: string[];
+      /** Titles of pages where a copy came unlinked, since the change left no place for something changed in it. */
+      unlinked: string[];
       /** Elements the component no longer has, whose changes in copies are gone. */
       removedParts: number;
     }
@@ -121,6 +127,7 @@ const KEPT_CHANGING = { ok: false, error: "The component kept changing while sav
 
 const finishSave = async (component: ComponentRow, created: boolean, removedParts: number) => {
   const pages = await refreshPages(component.projectId);
+  const countCopies = (html: string) => listCopies(html).filter((copy) => copy.componentId === component.id).length;
   const isStale = (page: RefreshedPage) =>
     listCopies(page.htmlContent).some(
       (copy) => copy.componentId === component.id && copy.version < component.version,
@@ -131,6 +138,9 @@ const finishSave = async (component: ComponentRow, created: boolean, removedPart
     created,
     pages: pages.filter((page) => page.isChanged),
     stale: pages.filter(isStale).map((page) => page.title),
+    unlinked: pages
+      .filter((page) => page.isChanged && countCopies(page.htmlContent) < countCopies(page.previousHtml))
+      .map((page) => page.title),
     removedParts,
   };
 };
