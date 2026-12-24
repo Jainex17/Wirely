@@ -266,6 +266,24 @@ describe("linked components", () => {
     expect(useEditorStore.getState().pendingSaveCount).toBe(0);
   });
 
+  it("leaves a frame alone when its copy is older than any version the editor has", async () => {
+    open(copy("Start").replace(":1\"", ":2\""), "a1");
+    const old = copy("Home").replace("<a ", '<i data-wirely-id="x1" data-wirely-part="cc"></i><a ');
+    useEditorStore.setState({ components: [{ ...nav, version: 2 }] });
+    useEditorStore.getState().setPageHtml("page-2", old);
+    globalThis.fetch = (async () =>
+      Response.json({
+        component: { ...nav, version: 3, html: nav.html.replace("Home", "Start") },
+        previous: { version: 2, html: nav.html },
+        pageCount: 2,
+        stale: [],
+        unlinked: [],
+      })) as unknown as typeof fetch;
+    await applyWithUndo();
+    expect(htmlOf()).toContain(`${id}:3`);
+    expect(htmlOf("page-2")).toBe(old);
+  });
+
   it("keeps an edit made while the undo runs", async () => {
     open(copy("Start"), "a1");
     let isUndoing = false;

@@ -566,6 +566,20 @@ const withHistory = (component: ProjectComponent, versions: Array<ComponentVersi
   history: versions.filter((version) => version != null),
 });
 
+/**
+ * A page with a component change rendered into it. A page the poll has not
+ * caught up can hold a copy of a version the editor does not have. That page is
+ * left as it is, since without the version its copy would come out unlinked.
+ * The server has it, and the poll brings the page.
+ */
+const renderChange = (html: string, component: ReturnType<typeof withHistory>) => {
+  const versions = new Set([component.version, ...component.history.map((entry) => entry.version)]);
+  const isBehind = listCopies(html).some(
+    (copy) => copy.componentId === component.id.toLowerCase() && !versions.has(copy.version),
+  );
+  return isBehind ? html : syncComponents(html, [component], PAGE_HTML_MAX_CHARS);
+};
+
 /** Sends a change to a component and shows it on every page. Null when it failed, which the user is told. */
 const changeComponent = async (projectId: string, componentId: string, change: Record<string, unknown>) => {
   const { beginSaving, endSaving } = useEditorStore.getState();
@@ -605,7 +619,7 @@ const changeComponent = async (projectId: string, componentId: string, change: R
     const source = withHistory(saved.component, [saved.previous, known]);
     for (const page of state.pages) {
       const html = page.iframeHtml ?? "";
-      const next = syncComponents(html, [source], PAGE_HTML_MAX_CHARS);
+      const next = renderChange(html, source);
       if (next !== html) state.setPageHtml(page.id, next);
     }
   }
@@ -640,9 +654,9 @@ export const applyPartToAllCopies = async (projectId: string) => {
     const applied = withHistory(saved.component, [saved.previous, component]);
     const undone = withHistory(restored.component, [restored.previous, saved.previous, component]);
     for (const [pageId, html] of before) {
-      const afterApply = syncComponents(html, [applied], PAGE_HTML_MAX_CHARS);
-      const afterUndo = syncComponents(afterApply, [undone], PAGE_HTML_MAX_CHARS);
-      const wanted = syncComponents(html, [undone], PAGE_HTML_MAX_CHARS);
+      const afterApply = renderChange(html, applied);
+      const afterUndo = renderChange(afterApply, undone);
+      const wanted = renderChange(html, undone);
       // A frame edited since, even while the undo ran, keeps that edit.
       if (wanted === afterUndo || ![afterApply, afterUndo].includes(pageHtml(pageId) ?? "")) continue;
       commitPageEdit(projectId, pageId, () => wanted, { record: false });
