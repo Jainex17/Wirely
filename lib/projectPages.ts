@@ -19,7 +19,7 @@ import {
   insertProjectComponent,
   updateProjectComponent,
 } from "@/lib/db/queries/components";
-import { finishPageHtml, getProjectPageById } from "@/lib/db/queries/projects";
+import { finishPageHtml, getProjectPageById, touchProjectUpdatedAt } from "@/lib/db/queries/projects";
 import { projectPageAgentBaselines, projectPages } from "@/lib/db/schema";
 import type { DesignTokens } from "@/lib/designTokens";
 import { stampNodeIds } from "@/lib/pageNodes";
@@ -98,7 +98,10 @@ const refreshPages = async (projectId: string): Promise<RefreshedPage[]> => {
       for (let row = queue.shift(); row; row = queue.shift()) pages.set(row.id, await refresh(row));
     }),
   );
-  return rows.flatMap((row) => pages.get(row.id) ?? []);
+  const refreshed = rows.flatMap((row) => pages.get(row.id) ?? []);
+  // Home caches a project's thumbnail by this timestamp, so it moves after the pages.
+  if (refreshed.some((page) => page.isChanged)) await touchProjectUpdatedAt(projectId);
+  return refreshed;
 };
 
 /** Saves the tokens and writes them into every page. Callers check ownership. Returns how many pages changed. */

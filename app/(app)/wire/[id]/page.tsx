@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { isPageDeviceType } from "@/lib/types";
 import { notFound, redirect } from "next/navigation";
+import { preload } from "react-dom";
 import { getServerSessionUserWithAiSettings } from "@/lib/auth/session";
 import { getCanvasArrangement } from "@/lib/db/queries/agentState";
 import { getProjectDetailForUser } from "@/lib/db/queries/projects";
@@ -17,6 +18,8 @@ interface WirePageProps {
 }
 
 export default async function WirePage({ params }: WirePageProps) {
+  // The canvas compiles each page's CSS from these before it can draw one.
+  preload("/api/tailwind-sources", { as: "fetch", crossOrigin: "anonymous" });
   const resolvedParams = await params;
   // Identity and AI settings share one users row, so read them together.
   const session = await getServerSessionUserWithAiSettings();
@@ -93,6 +96,7 @@ export default async function WirePage({ params }: WirePageProps) {
         pagesLoadedAt,
         initialArrangement,
         initialModelName,
+        initialEnabledModelIds: aiSettings.enabledModelIds,
         initialMessages,
       }}
     />

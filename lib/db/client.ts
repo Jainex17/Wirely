@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
+import { logger } from "@/lib/logger";
 
 // pg over TCP rather than @neondatabase/serverless: every route runs in the
 // Node runtime, where a plain connection reaches both Neon and a local
@@ -45,6 +46,10 @@ export const getDb = () => {
       connectionTimeoutMillis: poolConfig.connectionTimeoutMillis,
       idleTimeoutMillis: poolConfig.idleTimeoutMillis,
     });
+    // Neon closes idle connections when it suspends. Node treats an "error"
+    // event nobody listens to as a crash, and the next visitor would wait for
+    // a cold start. The pool has already dropped the connection by now.
+    cachedPool.on("error", (error) => logger.warn("db_idle_connection_lost", { error }));
   }
 
   cachedDb = drizzle({ client: cachedPool });

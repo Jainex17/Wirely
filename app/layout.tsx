@@ -1,21 +1,10 @@
 import type { Metadata } from "next";
-import { Bricolage_Grotesque, Geist, Geist_Mono } from "next/font/google";
+import { Bricolage_Grotesque } from "next/font/google";
 import { Analytics } from "@vercel/analytics/react";
-import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
-import { Toaster } from "@/components/ui/sonner";
 import { CANONICAL_APP_ORIGIN } from "@/lib/appUrl";
+import { REVEAL_AT_ONCE_SCRIPT } from "@/lib/revealAtOnce";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE } from "@/lib/site";
-
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
 
 const displayFont = Bricolage_Grotesque({
   variable: "--font-bricolage",
@@ -23,27 +12,6 @@ const displayFont = Bricolage_Grotesque({
   display: "swap",
 });
 
-
-// The headings on /login and /sign-up. Every other step keeps Clerk's wording.
-const AUTH_COPY = {
-  socialButtonsBlockButton: "Continue with {{provider|titleize}}",
-  signIn: {
-    start: {
-      title: "Welcome back.",
-      subtitle: "The design canvas for your coding agent. Sign in to your projects.",
-      actionText: "No account yet?",
-      actionLink: "Sign up",
-    },
-  },
-  signUp: {
-    start: {
-      title: "Create your account.",
-      subtitle: "Connect your coding agent and start designing. Free, with no credits.",
-      actionText: "Already have an account?",
-      actionLink: "Sign in",
-    },
-  },
-};
 
 export const metadata: Metadata = {
   // Resolves relative canonical URLs to the canonical domain. www is the host
@@ -65,6 +33,10 @@ export const metadata: Metadata = {
   twitter: { card: "summary_large_image" },
 };
 
+/**
+ * The shell every page shares. Clerk lives in app/(app)/layout.tsx, so the
+ * public pages load none of its scripts.
+ */
 export default function RootLayout({
   children,
   modal,
@@ -78,18 +50,12 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${displayFont.variable} antialiased`}
+        className={`${displayFont.variable} antialiased`}
       >
-        <ClerkProvider
-          signInUrl={process.env.NEXT_PUBLIC_CLERK_SIGN_IN_URL ?? "/login"}
-          signUpUrl="/sign-up"
-          localization={AUTH_COPY}
-        >
-          {children}
-          {modal}
-          <Toaster />
-          {shouldRenderAnalytics ? <Analytics /> : null}
-        </ClerkProvider>
+        <script dangerouslySetInnerHTML={{ __html: REVEAL_AT_ONCE_SCRIPT }} />
+        {children}
+        {modal}
+        {shouldRenderAnalytics ? <Analytics /> : null}
       </body>
     </html>
   );

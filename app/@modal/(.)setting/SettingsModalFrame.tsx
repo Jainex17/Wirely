@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useLayoutEffect } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { SETTINGS_FRAME_CLASS } from "@/app/setting/settingsFrame";
+import { SETTINGS_FRAME_CLASS } from "@/app/(app)/setting/settingsFrame";
 import { cn } from "@/lib/utils";
 
 /** Escape and a click outside go back to the page settings opened over. */

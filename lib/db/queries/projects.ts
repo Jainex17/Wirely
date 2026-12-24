@@ -308,6 +308,7 @@ export const listProjectPageChangesForUser = async ({
   const pageIds = idRows.map((row) => row.id);
   const { batch, resumeFrom } = takeChangeBatch(changed);
   return {
+    projectTitle: project.title,
     pageIds,
     changed: batch,
     resumeFrom,
@@ -344,7 +345,9 @@ const settlePage = async <Page extends { id: string; projectId: string; htmlCont
     .set({ htmlContent: html, updatedAt: new Date() })
     .where(and(eq(projectPages.id, page.id), eq(projectPages.htmlContent, page.htmlContent)))
     .returning({ htmlContent: projectPages.htmlContent });
-  return settled ? { ...page, htmlContent: settled.htmlContent } : page;
+  if (!settled) return page;
+  await touchProjectUpdatedAt(page.projectId);
+  return { ...page, htmlContent: settled.htmlContent };
 };
 
 const isForeignKeyViolation = (error: unknown) => {
@@ -602,6 +605,18 @@ export const updateProjectForUser = async ({
     .returning();
 
   return updated ?? null;
+};
+
+/**
+ * Swaps a new project's placeholder title for the one a model wrote. It writes
+ * only while the project still has the placeholder, so it never undoes a
+ * rename. No ownership check: only for the request that created the project.
+ */
+export const replaceProjectTitle = async (projectId: string, placeholder: string, title: string) => {
+  await getDb()
+    .update(projects)
+    .set({ title })
+    .where(and(eq(projects.id, projectId), eq(projects.title, placeholder)));
 };
 
 export const appendConversationMessage = async ({

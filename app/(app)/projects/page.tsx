@@ -2,7 +2,8 @@ import { listApiTokens } from "@/lib/auth/apiToken";
 import { getServerSessionUserWithAiSettings } from "@/lib/auth/session";
 import { listProjectsForUser } from "@/lib/db/queries/projects";
 import { redirect } from "next/navigation";
-import HomeClient from "../HomeClient";
+import { preload } from "react-dom";
+import HomeClient from "@/app/HomeClient";
 
 const MAX_DRAFT_PROMPT_LENGTH = 500;
 
@@ -33,6 +34,8 @@ export default async function ProjectsPage({
 }: {
   searchParams: Promise<{ prompt?: string }>;
 }) {
+  // The thumbnails compile each page's CSS from these.
+  preload("/api/tailwind-sources", { as: "fetch", crossOrigin: "anonymous" });
   const [{ prompt }, session] = await Promise.all([
     searchParams,
     getServerSessionUserWithAiSettings(),

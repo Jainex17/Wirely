@@ -368,7 +368,7 @@ describe("oauth connect boundary", () => {
 
   it("matches the redirect URI exactly on both authorize steps and never redirects on failure", () => {
     for (const path of [
-      "app/mcp/authorize/page.tsx",
+      "app/(app)/mcp/authorize/page.tsx",
       "app/api/mcp/oauth/authorize/route.ts",
     ]) {
       const source = read(path);

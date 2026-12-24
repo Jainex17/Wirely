@@ -7,6 +7,7 @@ import { ASSET_DRAG_TYPE, type DraggedAsset } from "@/lib/assetDrag";
 import { assetPath } from "@/lib/assetPaths";
 import { logger } from "@/lib/logger";
 import { cn } from "@/lib/utils";
+import { whenIdle } from "@/lib/whenIdle";
 
 interface Asset {
   id: string;
@@ -85,11 +86,13 @@ export default function AssetsFolder({ projectId }: { projectId: string }) {
           if (!cancelled) setStatus((current) => (current === "loading" ? "failed" : current));
         });
     };
-    load();
+    // The folder is not what the user opened the project for.
+    const cancelFirstLoad = whenIdle(load);
     window.addEventListener("focus", load);
     document.addEventListener("visibilitychange", load);
     return () => {
       cancelled = true;
+      cancelFirstLoad();
       window.removeEventListener("focus", load);
       document.removeEventListener("visibilitychange", load);
     };

@@ -1,3 +1,4 @@
+import dynamic from "next/dynamic";
 import React from "react";
 import { createPortal } from "react-dom";
 import {
@@ -25,6 +26,7 @@ import {
 import { AGENT_CURSOR_ATTRIBUTE, buildRevealSteps, markAgentCursor } from "@/lib/agentCursor";
 import { buildAgentPrompt, buildFirstPagesPrompt, stripWirelyArtifacts } from "@/lib/agentPrompt";
 import { ProjectChromeContext } from "@/components/ProjectChrome";
+import { stabilizeViewportHeightClasses, toCanvasHtml } from "@/lib/canvasHtml";
 import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
 import { injectIframeHeightReporter } from "@/lib/frameHeightReporter";
 import { FRAME_MOTION_REPLAY, injectFrameMotion } from "@/lib/frameMotion";
@@ -65,9 +67,7 @@ import {
 } from "@/lib/inertPicker";
 import InertFrame from "./InertFrame";
 import { exportArtboardSvg } from "@/lib/vectorArtboard";
-import VectorEditLayer from "./VectorEditLayer";
 import GeneratingPreviewPlaceholder from "./GeneratingPreviewPlaceholder";
-import PageHistoryDialog from "./PageHistoryDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -89,6 +89,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/components/ui/sonner";
+import { useHasOpened } from "@/hooks/useHasOpened";
 import { cn } from "@/lib/utils";
 import { downloadBlob, fileSlug } from "@/lib/download";
 import type { PageRenderMode } from "@/lib/canvasScene";
@@ -96,6 +97,10 @@ import { settlePage } from "@/lib/pageSnapshot";
 import type { PageDeviceType } from "@/lib/types";
 import { type AgentEdit, type PageStatusRecord, useEditorStore } from "@/store/useEditorStore";
 import { MAX_COMMENT_CHARS, type ProjectComment } from "@/lib/projectComments";
+
+// Each opens on a user action, so the editor starts without them.
+const VectorEditLayer = dynamic(() => import("./VectorEditLayer"), { ssr: false });
+const PageHistoryDialog = dynamic(() => import("./PageHistoryDialog"), { ssr: false });
 
 /** How long the agent cursor stays after the last change it points at. */
 const AGENT_CURSOR_LINGER_MS = 3_000;
@@ -106,36 +111,6 @@ const DROP_LINE = "calc(2px * var(--canvas-inverse-zoom, 1))";
 const REVEAL_STEP_MS = 300;
 // How long keys stay blocked waiting for the live frame to start a text edit.
 const PENDING_EDIT_TIMEOUT_MS = 10_000;
-
-const stabilizeViewportHeightClasses = (
-  html: string,
-  viewportHeight: number,
-) => {
-  if (!html) return html;
-
-  const safeViewportHeight = Math.max(1, Math.round(viewportHeight));
-  const vhToPx = (value: string) => {
-    const parsed = Number.parseFloat(value);
-    if (Number.isNaN(parsed)) return `${safeViewportHeight}px`;
-    return `${Math.max(1, Math.round((parsed / 100) * safeViewportHeight))}px`;
-  };
-
-  return html
-    .replace(
-      /\bmin-h-(screen|dvh|svh|lvh)\b/g,
-      `min-h-[${safeViewportHeight}px]`,
-    )
-    .replace(/\bh-(screen|dvh|svh|lvh)\b/g, `h-[${safeViewportHeight}px]`)
-    .replace(
-      /\bmax-h-(screen|dvh|svh|lvh)\b/g,
-      `max-h-[${safeViewportHeight}px]`,
-    )
-    .replace(
-      /(min-h|max-h|h)-\[(\d*\.?\d+)(vh|dvh|svh|lvh)\]/g,
-      (_match, prefix: string, rawValue: string) =>
-        `${prefix}-[${vhToPx(rawValue)}]`,
-    );
-};
 
 interface PageRendererProps {
   page: {
@@ -326,6 +301,7 @@ export default React.memo(function PageRenderer({
   const tabs = useEditorStore((state) => state.tabs);
   const [isPreviewOpen, setIsPreviewOpen] = React.useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = React.useState(false);
+  const hasOpenedHistory = useHasOpened(isHistoryOpen);
   // A comment pins where the user clicked or right-clicked, and to the
   // element there when the comment tool picked one.
   const [commentDraft, setCommentDraft] = React.useState<{
@@ -433,32 +409,25 @@ export default React.memo(function PageRenderer({
   const displayedHtml = revealIndex >= 0 ? revealSteps[revealIndex] : (page.iframeHtml ?? "");
   const cursorPreviousHtml =
     revealIndex > 0 ? revealSteps[revealIndex - 1] : (cursorEdit?.previousHtml ?? "");
-  // Stamped before sanitizing, so the ids match the ones the editor saves
-  // when an element is picked, even where the sanitizer drops elements.
-  const sanitizedHtml = React.useMemo(
-    () => (hasRawHtml ? sanitizeIframeHtml(stampNodeIds(displayedHtml)) : ""),
-    [displayedHtml, hasRawHtml],
-  );
-  const hasHtml = sanitizedHtml.trim().length > 0;
-  const iframeReporterId = React.useMemo(
-    () => `wirely-height-${page.id}-${sanitizedHtml.length}`,
-    [page.id, sanitizedHtml.length],
-  );
+  // Sanitizing and compiling a page takes tens of milliseconds, and a page
+  // drawn from its snapshot needs neither. It starts once the inert frame asks
+  // for DOM, or the user points at the page or works on it.
+  const [isDomWanted, setIsDomWanted] = React.useState(false);
+  const wantDom = React.useCallback(() => setIsDomWanted(true), []);
+  const isPrepared = isDomWanted || isLive || isFocused || !preferSnapshot || cursorEdit !== null;
   const canvasSrcDoc = React.useMemo(
-    () =>
-      hasHtml
-        ? stabilizeViewportHeightClasses(sanitizedHtml, currentDevice.height)
-        : "",
-    [hasHtml, sanitizedHtml, currentDevice.height],
+    () => (hasRawHtml && isPrepared ? toCanvasHtml(displayedHtml, currentDevice.height) : ""),
+    [currentDevice.height, displayedHtml, hasRawHtml, isPrepared],
+  );
+  // Until the page is prepared, whether the sanitizer leaves anything is unknown.
+  const hasHtml = isPrepared ? canvasSrcDoc.trim().length > 0 : hasRawHtml;
+  const iframeReporterId = React.useMemo(
+    () => `wirely-height-${page.id}-${canvasSrcDoc.length}`,
+    [page.id, canvasSrcDoc.length],
   );
   const markedSrcDoc = React.useMemo(() => {
     if (!hasHtml || !cursorEdit) return { html: canvasSrcDoc, found: false };
-    const previousSrcDoc = cursorPreviousHtml
-      ? stabilizeViewportHeightClasses(
-          sanitizeIframeHtml(stampNodeIds(cursorPreviousHtml)),
-          currentDevice.height,
-        )
-      : "";
+    const previousSrcDoc = cursorPreviousHtml ? toCanvasHtml(cursorPreviousHtml, currentDevice.height) : "";
     return markAgentCursor(previousSrcDoc, canvasSrcDoc);
   }, [canvasSrcDoc, currentDevice.height, cursorEdit, cursorPreviousHtml, hasHtml]);
   // The page with its Tailwind compiled in the editor, so the frame loads
@@ -491,26 +460,27 @@ export default React.memo(function PageRenderer({
   // page clears its HTML, and a failed compile leaves the Tailwind runtime an
   // inert frame cannot run; both show the placeholder, which offers live.
   const isRevealStep = revealIndex >= 0 && revealIndex < revealSteps.length - 1;
-  const [inertHtml, setInertHtml] = React.useState<string | null>(null);
+  const [inert, setInert] = React.useState<{ html: string; source: string } | null>(null);
+  const inertHtml = inert?.html ?? null;
   const [hasInertFailed, setHasInertFailed] = React.useState(false);
-  if (!hasHtml && (inertHtml || hasInertFailed)) {
-    setInertHtml(null);
+  if (!hasHtml && (inert || hasInertFailed)) {
+    setInert(null);
     setHasInertFailed(false);
   }
   React.useEffect(() => {
-    if (!hasHtml) return;
+    if (!hasHtml || !isPrepared) return;
     let isCurrent = true;
     // A reveal step before the last is shown once, so it stays out of the cache.
     void precompileFrameHtml(markedSrcDoc.html, { background: true, isTransient: isRevealStep }).then((html) => {
       if (!isCurrent) return;
       const failed = hasTailwindRuntime(html);
-      setInertHtml(failed ? null : html);
+      setInert(failed ? null : { html, source: displayedHtml });
       setHasInertFailed(failed);
     });
     return () => {
       isCurrent = false;
     };
-  }, [hasHtml, isRevealStep, markedSrcDoc.html]);
+  }, [displayedHtml, hasHtml, isPrepared, isRevealStep, markedSrcDoc.html]);
   const [inertFrame, setInertFrame] = React.useState<InertFrameHandle | null>(null);
   // Lets an element dragged from any page find a drop on this one.
   React.useEffect(() => {
@@ -1457,7 +1427,7 @@ export default React.memo(function PageRenderer({
   };
   React.useEffect(
     () => dropPendingPress,
-    [dropPendingPress, insertKind, isCommentMode, isElementMode, sanitizedHtml],
+    [dropPendingPress, insertKind, isCommentMode, isElementMode, displayedHtml],
   );
   React.useEffect(() => {
     const pending = pendingPressRef.current;
@@ -1628,6 +1598,8 @@ export default React.memo(function PageRenderer({
     <>
       <div
         className="group relative flex flex-col items-center gap-1"
+        // The toolbar offers Replay only once the page is compiled.
+        onPointerEnter={wantDom}
         onContextMenu={openContextMenu}
         onPointerDown={() => onFocusPage?.(page.id)}
       >
@@ -1722,10 +1694,13 @@ export default React.memo(function PageRenderer({
           >
             {/* Always this child slot, so React keeps the inert frame mounted
                 through the hand-off to live and back. */}
-            {inertHtml ? (
+            {hasHtml && !hasInertFailed ? (
               <InertFrame
                 pageId={page.id}
+                source={displayedHtml}
                 html={inertHtml}
+                isHtmlCurrent={inert?.source === displayedHtml}
+                onDomWanted={wantDom}
                 width={currentDevice.width}
                 viewportHeight={currentDevice.height}
                 isHidden={isLiveReady}
@@ -1752,9 +1727,9 @@ export default React.memo(function PageRenderer({
                 referrerPolicy="no-referrer"
                 scrolling="no"
               />
-            ) : inertHtml ? null : hasRawHtml ? (
-              // Compiling, or a compile that failed, which the live frame can
-              // still show with the Tailwind runtime.
+            ) : hasHtml && !hasInertFailed ? null : hasRawHtml ? (
+              // A compile that failed, which the live frame can still show with
+              // the Tailwind runtime.
               <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-background px-8 text-center">
                 <div className="mt-5 rounded-full border border-border bg-muted px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-muted-foreground">
                   {currentDevice.label}
@@ -2271,7 +2246,7 @@ export default React.memo(function PageRenderer({
         </DialogContent>
       </Dialog>
 
-      {projectId ? (
+      {projectId && hasOpenedHistory ? (
         <PageHistoryDialog
           projectId={projectId}
           pageId={page.id}

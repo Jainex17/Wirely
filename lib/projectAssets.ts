@@ -6,7 +6,7 @@
  * An agent uploads through a link instead of a tool argument so the image
  * bytes never pass through its context as base64.
  */
-import sharp from "sharp";
+import type { Metadata } from "sharp";
 
 import { ASSET_PATHS_IN_HTML } from "@/lib/assetPaths";
 import { createProjectGrant, verifyProjectGrant } from "@/lib/security/projectGrant";
@@ -45,7 +45,9 @@ const FORMAT_MIME: Record<string, string> = {
  * smaller. Animated images are kept as they are.
  */
 export const compressImage = async (input: Buffer) => {
-  let metadata: sharp.Metadata;
+  // Loaded here, so routes that only serve or list images start without it.
+  const { default: sharp } = await import("sharp");
+  let metadata: Metadata;
   try {
     metadata = await sharp(input).metadata();
   } catch {
