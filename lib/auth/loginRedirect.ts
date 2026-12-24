@@ -39,3 +39,20 @@ export const loginReturnPath = ({ next, redirectUrl }: { next?: string; redirect
   const path = pathOf(redirectUrl);
   return path === null ? DEFAULT_RETURN_PATH : (toLocalPath(path) ?? DEFAULT_RETURN_PATH);
 };
+
+const MAX_DRAFT_PROMPT_LENGTH = 500;
+
+/**
+ * Where /login and /sign-up send the user, read from the page's own query. A
+ * draft typed on the landing page rides through sign-in as `prompt`.
+ */
+export const authPageReturnPath = (query: Pick<URLSearchParams, "get">) => {
+  const path = loginReturnPath({
+    next: query.get("next") ?? undefined,
+    redirectUrl: query.get("redirect_url") ?? undefined,
+  });
+  const draft = query.get("prompt")?.trim().slice(0, MAX_DRAFT_PROMPT_LENGTH);
+  return path === DEFAULT_RETURN_PATH && draft
+    ? `${DEFAULT_RETURN_PATH}?prompt=${encodeURIComponent(draft)}`
+    : path;
+};

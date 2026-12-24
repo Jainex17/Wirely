@@ -14,7 +14,7 @@ describe("page edit flow wiring", () => {
   });
 
   it("routes page edit requests through the editor shell into the sidebar", () => {
-    const source = readFileSync("app/wire/[id]/WireEditor.tsx", "utf8");
+    const source = readFileSync("app/(app)/wire/[id]/WireEditor.tsx", "utf8");
 
     expect(source.includes("onEditPage={handleEditPage}")).toBe(true);
     expect(source.includes("setFocusedPage(pageId)")).toBe(true);

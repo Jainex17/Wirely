@@ -48,6 +48,8 @@ const ModelPicker = dynamic(() => import("./ModelPicker"), {
   ),
 });
 
+// For the thumbnails, see the component.
+const TailwindCompiler = dynamic(() => import("@/components/TailwindCompiler"));
 const DeleteProjectDialog = dynamic(() => import("./DeleteProjectDialog"));
 const RenameProjectDialog = dynamic(() => import("./RenameProjectDialog"));
 
@@ -543,6 +545,7 @@ export default function HomeClient({ initialData }: HomeClientProps) {
 
   return (
     <div className="flex min-h-[100dvh] bg-background">
+      <TailwindCompiler />
       <ProjectsSidebar user={state.user} agents={initialData.agents} />
 
       <div className="min-w-0 flex-1">
@@ -602,9 +605,16 @@ export default function HomeClient({ initialData }: HomeClientProps) {
               <li key={project.id} className="group relative">
                 <Link
                   href={`/wire/${project.id}`}
+                  // On hover, not for every card on screen: each prefetch is a
+                  // function call.
+                  prefetch={false}
+                  onPointerEnter={() => router.prefetch(`/wire/${project.id}`)}
                   className="block overflow-hidden rounded-xl border border-border bg-card transition-[border-color,transform] duration-200 hover:border-foreground/20 active:scale-[0.99]"
                 >
-                  <ProjectThumbnail projectId={project.id} />
+                  <ProjectThumbnail
+                    projectId={project.id}
+                    version={new Date(project.updatedAt).toISOString()}
+                  />
                   <div className="border-t border-border px-4 py-3">
                     <p className="truncate pr-8 text-sm font-medium text-foreground">
                       {project.title}

@@ -1,8 +1,10 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "@/components/ui/sonner";
+import { useHasOpened } from "@/hooks/useHasOpened";
 import {
   getDefaultPageX,
   getPageBounds,
@@ -27,7 +29,8 @@ import {
 } from "@/store/pageEdits";
 import { useEditorStore } from "@/store/useEditorStore";
 import Canvas from "./Canvas";
-import PageCompareDialog from "./PageCompareDialog";
+
+const PageCompareDialog = dynamic(() => import("./PageCompareDialog"), { ssr: false });
 
 interface EditorWorkspaceProps {
   sidebarMode?: "default" | "wire";
@@ -53,6 +56,7 @@ export default function EditorWorkspace({
   const canvasRef = useRef<HTMLDivElement>(null);
   const hasInitializedViewportRef = useRef(false);
   const [isSpacePanning, setIsSpacePanning] = useState(false);
+  const hasOpenedCompare = useHasOpened(useEditorStore((state) => state.comparePageIds !== null));
 
   // The camera is left out on purpose and read with getState where needed.
   // Subscribing to it would re-render the whole editor on every pan and zoom frame.
@@ -617,7 +621,7 @@ export default function EditorWorkspace({
         onSavePageHtml={commitCanvasEdit}
         onInsertAt={handleInsertAt}
       />
-      <PageCompareDialog />
+      {hasOpenedCompare ? <PageCompareDialog /> : null}
     </div>
   );
 }

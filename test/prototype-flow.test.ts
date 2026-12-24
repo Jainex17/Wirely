@@ -46,7 +46,7 @@ describe("prototype flow wiring", () => {
   });
 
   it("loads the persisted flow server-side with device types", () => {
-    const source = read("app/wire/[id]/prototype/page.tsx");
+    const source = read("app/(app)/wire/[id]/prototype/page.tsx");
 
     expect(source.includes("getPrototypeFlowForProject")).toBe(true);
     expect(source.includes("getProjectPlaybackForUser")).toBe(true);

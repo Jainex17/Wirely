@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import ShareViewer from "@/components/ShareViewer";
 import { getServerSessionUser } from "@/lib/auth/session";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { getSharedProjectByToken, listProjectComments } from "@/lib/db/queries/reviews";
+import { getSharedProjectByToken, listProjectComments, listSharedProjectPages } from "@/lib/db/queries/reviews";
 
 export const metadata: Metadata = {
   title: "Review | Wirely",
@@ -19,9 +19,13 @@ interface SharePageProps {
 
 const loadSharedProject = async (token: string) => {
   try {
-    const shared = await getSharedProjectByToken(token);
-    if (!shared) return null;
-    return { ...shared, comments: await listProjectComments(shared.project.id) };
+    const project = await getSharedProjectByToken(token);
+    if (!project) return null;
+    const [pages, comments] = await Promise.all([
+      listSharedProjectPages(project.id),
+      listProjectComments(project.id),
+    ]);
+    return { project, pages, comments };
   } catch (error) {
     // Before the review migration runs, every link is dead.
     if (isMissingRelationError(error)) return null;

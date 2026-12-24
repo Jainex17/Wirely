@@ -38,7 +38,6 @@ import {
 import { evaluateWireHtmlQuality } from "@/lib/wireQuality";
 import { selectWireStylePreset } from "@/lib/wirePrompt";
 import {
-  DEFAULT_ENABLED_WIRE_MODELS,
   DEFAULT_WIRE_MODEL,
   WIRE_MODEL_OPTIONS,
   getWireModelProvider,
@@ -80,6 +79,7 @@ import type {
 interface WirePromptSidebarProps {
   wireId: string;
   initialModelName?: WireModelName;
+  initialEnabledModelIds: WireModelName[];
   initialMessages?: Array<
     Message &
       WireConversationModelUsage & {
@@ -87,10 +87,6 @@ interface WirePromptSidebarProps {
       }
   >;
   focusRequestKey?: number;
-}
-
-interface AiSettingsResponse {
-  enabledModelIds: WireModelName[];
 }
 
 interface CompactHistoryMessage {
@@ -259,6 +255,7 @@ const compactHistoryFromMessages = (
 export default function WirePromptSidebar({
   wireId,
   initialModelName = DEFAULT_WIRE_MODEL,
+  initialEnabledModelIds,
   initialMessages = [],
   focusRequestKey = 0,
 }: WirePromptSidebarProps) {
@@ -274,10 +271,7 @@ export default function WirePromptSidebar({
   const [qualityNotice, setQualityNotice] = useState<string | null>(null);
   const [activeModelName, setActiveModelName] =
     useState<WireModelName>(initialModelName);
-  const [enabledModelIds, setEnabledModelIds] = useState<WireModelName[]>([
-    ...DEFAULT_ENABLED_WIRE_MODELS,
-  ]);
-  const [isAiSettingsLoaded, setIsAiSettingsLoaded] = useState(false);
+  const [enabledModelIds, setEnabledModelIds] = useState(initialEnabledModelIds);
   const [messageModelUsageById, setMessageModelUsageById] = useState<
     Record<string, WireConversationModelUsage>
   >(() =>
@@ -1246,49 +1240,11 @@ export default function WirePromptSidebar({
     };
   }, [focusRequestKey, promptTextareaRef]);
 
-  useEffect(() => {
-    let isCancelled = false;
-    let hasSavedChange = false;
-
-    const loadAiSettings = async () => {
-      try {
-        const response = await fetch("/api/profile/ai-settings", {
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          if (!isCancelled && !hasSavedChange) {
-            setEnabledModelIds([...DEFAULT_ENABLED_WIRE_MODELS]);
-            setIsAiSettingsLoaded(true);
-          }
-          return;
-        }
-
-        const payload = (await response.json()) as AiSettingsResponse;
-        // A change saved in the settings modal meanwhile is newer than this read.
-        if (!isCancelled && !hasSavedChange) {
-          setEnabledModelIds(normalizeEnabledWireModels(payload.enabledModelIds));
-          setIsAiSettingsLoaded(true);
-        }
-      } catch {
-        if (!isCancelled && !hasSavedChange) {
-          setEnabledModelIds([...DEFAULT_ENABLED_WIRE_MODELS]);
-          setIsAiSettingsLoaded(true);
-        }
-      }
-    };
-
-    void loadAiSettings();
-    // A model turned on in the settings modal over the editor applies at once.
-    const unsubscribe = onAiSettingsChange((change) => {
-      hasSavedChange = true;
-      setEnabledModelIds(normalizeEnabledWireModels(change.enabledModelIds));
-      setIsAiSettingsLoaded(true);
-    });
-    return () => {
-      isCancelled = true;
-      unsubscribe();
-    };
-  }, []);
+  // A model turned on in the settings modal over the editor applies at once.
+  useEffect(
+    () => onAiSettingsChange((change) => setEnabledModelIds(normalizeEnabledWireModels(change.enabledModelIds))),
+    [],
+  );
 
   useEffect(() => {
     if (enabledModelIds.length === 0) return;
@@ -1298,10 +1254,8 @@ export default function WirePromptSidebar({
   }, [activeModelName, enabledModelIds]);
 
   useEffect(() => {
-    if (!isAiSettingsLoaded) return;
     if (autoRunRef.current) return;
     const autoRunTimerId = window.setTimeout(() => {
-      if (!isAiSettingsLoaded) return;
       if (autoRunRef.current) return;
 
       if (enabledModelIds.length === 0) {
@@ -1375,7 +1329,6 @@ export default function WirePromptSidebar({
     createPageLocal,
     createPageOnServer,
     enabledModelIds,
-    isAiSettingsLoaded,
     markPagesAsLoading,
     startBatchGeneration,
     startGenerationForPage,

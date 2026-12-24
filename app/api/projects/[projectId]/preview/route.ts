@@ -21,7 +21,7 @@ interface RouteContext {
  * titles only and each card fetches this once it scrolls into view, so the
  * home page never carries every project's HTML.
  */
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   try {
     const sessionUser = await getRequestSessionUser();
     if (!sessionUser) {
@@ -38,7 +38,13 @@ export async function GET(_request: Request, context: RouteContext) {
       userId: sessionUser.id,
       limit: PREVIEW_PAGE_LIMIT,
     });
-    return NextResponse.json({ pages }, { status: 200 });
+    // With `v`, the project's last write time, the URL names one version of the
+    // project, so the visitor's own browser may keep the answer for good.
+    const isVersioned = new URL(request.url).searchParams.has("v");
+    return NextResponse.json(
+      { pages },
+      { headers: { "Cache-Control": isVersioned ? "private, max-age=2592000, immutable" : "no-store" } },
+    );
   } catch (error) {
     logger.error("projects_preview_failed", { error });
     return NextResponse.json({ error: "Failed to load the preview." }, { status: 500 });

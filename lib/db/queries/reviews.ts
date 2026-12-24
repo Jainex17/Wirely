@@ -37,18 +37,20 @@ export const disableProjectShare = async (projectId: string) => {
   await db.delete(projectShares).where(eq(projectShares.projectId, projectId));
 };
 
-/** The project behind a review token, with its pages, or null for a dead link. */
+/** The project behind a review token, or null for a dead link. */
 export const getSharedProjectByToken = async (token: string) => {
-  const db = getDb();
-  const [project] = await db
+  const [project] = await getDb()
     .select({ id: projects.id, title: projects.title, ownerUserId: projects.userId })
     .from(projectShares)
     .innerJoin(projects, eq(projects.id, projectShares.projectId))
     .where(and(eq(projectShares.token, token), eq(projects.status, "active")))
     .limit(1);
-  if (!project) return null;
+  return project ?? null;
+};
 
-  const pages = await db
+/** Every page of a shared project, HTML included. Callers look the project up by its token first. */
+export const listSharedProjectPages = (projectId: string) =>
+  getDb()
     .select({
       id: projectPages.id,
       title: projectPages.title,
@@ -56,11 +58,8 @@ export const getSharedProjectByToken = async (token: string) => {
       deviceType: projectPages.deviceType,
     })
     .from(projectPages)
-    .where(eq(projectPages.projectId, project.id))
+    .where(eq(projectPages.projectId, projectId))
     .orderBy(asc(projectPages.sortOrder));
-
-  return { project, pages };
-};
 
 const commentColumns = {
   id: projectComments.id,

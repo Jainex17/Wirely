@@ -10,8 +10,14 @@ import { type PageSnapshot, loadSnapshot, saveSnapshot, snapshotKey } from "@/li
 
 interface InertFrameProps {
   pageId: string;
-  /** The page with its Tailwind already compiled. */
-  html: string;
+  /** The page as stored, which names its snapshot. */
+  source: string;
+  /** The page sanitized, with its Tailwind compiled. Null until `onDomWanted` has asked for it. */
+  html: string | null;
+  /** False while `html` is still the page from before an edit. */
+  isHtmlCurrent: boolean;
+  /** The page has no snapshot to draw, so it needs `html`. */
+  onDomWanted: () => void;
   width: number;
   /** The device frame's height, which viewport units resolve against. */
   viewportHeight: number;
@@ -113,7 +119,10 @@ const SNAPSHOT_SETTLE_MS = 1_000;
  */
 export default React.memo(function InertFrame({
   pageId,
+  source,
   html,
+  isHtmlCurrent,
+  onDomWanted,
   width,
   viewportHeight,
   isHidden,
@@ -135,7 +144,7 @@ export default React.memo(function InertFrame({
   // or undefined while the lookup runs. The last snapshot shown stays up
   // through an edit's lookup, so a far page does not blink.
   const [lookup, setLookup] = React.useState<{
-    html: string;
+    source: string;
     width: number;
     viewportHeight: number;
     key: string;
@@ -143,7 +152,7 @@ export default React.memo(function InertFrame({
     snapshot: PageSnapshot | null;
   } | null>(null);
   const current =
-    lookup?.html === html && lookup.width === width && lookup.viewportHeight === viewportHeight ? lookup : undefined;
+    lookup?.source === source && lookup.width === width && lookup.viewportHeight === viewportHeight ? lookup : undefined;
   const [shownSnapshot, setShownSnapshot] = React.useState<PageSnapshot | null>(null);
   if (current?.snapshot && current.snapshot !== shownSnapshot) setShownSnapshot(current.snapshot);
   React.useEffect(() => {
@@ -151,19 +160,19 @@ export default React.memo(function InertFrame({
     const background = outerRef.current ? getComputedStyle(outerRef.current).backgroundColor : "";
     void (async () => {
       try {
-        const key = await snapshotKey(html, width, viewportHeight, background);
+        const key = await snapshotKey(source, width, viewportHeight, background);
         const snapshot = await loadSnapshot(pageId, key);
-        if (isCurrent) setLookup({ html, width, viewportHeight, key, background, snapshot });
+        if (isCurrent) setLookup({ source, width, viewportHeight, key, background, snapshot });
       } catch {
         // No hashing (an insecure origin) means no snapshots: the page draws
         // as DOM, and an empty key never takes one.
-        if (isCurrent) setLookup({ html, width, viewportHeight, key: "", background, snapshot: null });
+        if (isCurrent) setLookup({ source, width, viewportHeight, key: "", background, snapshot: null });
       }
     })();
     return () => {
       isCurrent = false;
     };
-  }, [html, pageId, viewportHeight, width]);
+  }, [pageId, source, viewportHeight, width]);
 
   // The HTML the host's shadow root holds, which outlives an edit until the
   // rebuild replaces it, so a page never blanks between versions.
@@ -172,6 +181,10 @@ export default React.memo(function InertFrame({
   // was built, its last snapshot if not.
   const showDom = !preferSnapshot || (current ? current.snapshot === null : builtHtml !== null);
   if (!showDom && builtHtml !== null) setBuiltHtml(null);
+  const isDomMissing = showDom && !isHtmlCurrent;
+  React.useEffect(() => {
+    if (isDomMissing) onDomWanted();
+  }, [isDomMissing, onDomWanted]);
   // Read by the build queue, so a change of urgency alone never rebuilds.
   const isUrgentRef = React.useRef(!preferSnapshot);
   React.useLayoutEffect(() => {
@@ -181,7 +194,7 @@ export default React.memo(function InertFrame({
   });
 
   React.useEffect(() => {
-    if (!showDom) return;
+    if (!showDom || html === null) return;
     let teardown: (() => void) | null = null;
     const build = () => {
       const host = hostRef.current;
@@ -232,7 +245,8 @@ export default React.memo(function InertFrame({
   }, [html, showDom, viewportHeight, width]);
 
   // A page built from this HTML with no snapshot of it yet takes one once it settles.
-  const toSnapshot = canSnapshot && builtHtml === html && current?.snapshot === null && current.key ? current : null;
+  const toSnapshot =
+    canSnapshot && isHtmlCurrent && builtHtml !== null && builtHtml === html && current?.snapshot === null && current.key ? current : null;
   React.useEffect(() => {
     if (!toSnapshot) return;
     let isCurrent = true;

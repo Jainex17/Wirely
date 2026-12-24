@@ -38,11 +38,11 @@ export async function GET(_request: Request, context: RouteContext) {
     }
 
     const { token } = await context.params;
-    const shared = await getSharedProjectByToken(token);
-    if (!shared) return NextResponse.json({ error: DEAD_LINK }, { status: 404 });
+    const project = await getSharedProjectByToken(token);
+    if (!project) return NextResponse.json({ error: DEAD_LINK }, { status: 404 });
 
     return NextResponse.json(
-      { comments: await listProjectComments(shared.project.id) },
+      { comments: await listProjectComments(project.id) },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -75,11 +75,11 @@ export async function POST(request: Request, context: RouteContext) {
     if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
 
     const { token } = await context.params;
-    const shared = await getSharedProjectByToken(token);
-    if (!shared) return NextResponse.json({ error: DEAD_LINK }, { status: 404 });
+    const project = await getSharedProjectByToken(token);
+    if (!project) return NextResponse.json({ error: DEAD_LINK }, { status: 404 });
 
     const comment = await createProjectComment({
-      projectId: shared.project.id,
+      projectId: project.id,
       authorUserId: sessionUser.id,
       input: parsed.input,
     });

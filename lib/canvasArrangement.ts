@@ -4,12 +4,10 @@
  * the editor by `layoutArrangement`, because only the editor knows how tall
  * each page frame measured.
  */
-import { z } from "zod";
-
 import { GROUP_FRAME_PADDING, PAGE_FRAME_TOP, PAGE_GAP } from "@/lib/canvasScene";
 import type { PageGroup, PagePositionMap } from "@/lib/types";
 
-const GROUP_NAME_MAX_CHARS = 80;
+export const GROUP_NAME_MAX_CHARS = 80;
 
 /** Pages that sit side by side. A named group gets a frame and a title on the canvas. */
 export interface ArrangedGroup {
@@ -32,25 +30,29 @@ export interface CanvasArrangement {
   arrangedAt: string;
 }
 
-export const arrangementRowsSchema = z
-  .array(
-    z
-      .array(
-        z.object({
-          name: z.string().trim().max(GROUP_NAME_MAX_CHARS).optional(),
-          pageIds: z.array(z.string().trim().min(1)).min(1).max(100),
-        }),
-      )
-      .min(1)
-      .max(20),
-  )
-  .min(1)
-  .max(20);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
-/** Reads an arrangement back from a saved layout, which any script on the origin could have written. */
+const isArrangedGroup = (value: unknown): value is ArrangedGroup =>
+  isRecord(value) &&
+  (value.name === undefined ||
+    (typeof value.name === "string" && value.name.length <= GROUP_NAME_MAX_CHARS)) &&
+  (value.at === undefined || typeof value.at === "string") &&
+  Array.isArray(value.pageIds) &&
+  value.pageIds.length > 0 &&
+  value.pageIds.every((pageId) => typeof pageId === "string" && pageId.length > 0);
+
+/**
+ * Reads an arrangement back from a saved layout, which any script on the
+ * origin could have written. Checked by hand, because zod would add 60 KB to
+ * the editor. The MCP tool's schema is in lib/mcp/arrangementSchema.ts.
+ */
 export const readSavedArrangement = (value: unknown): CanvasArrangement | null => {
-  const parsed = z.object({ rows: arrangementRowsSchema, arrangedAt: z.string() }).safeParse(value);
-  return parsed.success ? parsed.data : null;
+  if (!isRecord(value) || typeof value.arrangedAt !== "string" || !Array.isArray(value.rows)) return null;
+  const isValid =
+    value.rows.length > 0 &&
+    value.rows.every((row) => Array.isArray(row) && row.length > 0 && row.every(isArrangedGroup));
+  return isValid ? { rows: value.rows as ArrangementRows, arrangedAt: value.arrangedAt } : null;
 };
 
 /**

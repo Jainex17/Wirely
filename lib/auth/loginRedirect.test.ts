@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { loginReturnPath } from "./loginRedirect";
+import { authPageReturnPath, loginReturnPath } from "./loginRedirect";
 
 describe("loginReturnPath", () => {
   it("returns to the page the proxy bounced a signed-out user from", () => {
@@ -39,5 +39,24 @@ describe("loginReturnPath", () => {
     expect(loginReturnPath({ redirectUrl: "not a url" })).toBe("/projects");
     expect(loginReturnPath({ next: "/login" })).toBe("/projects");
     expect(loginReturnPath({ redirectUrl: "https://www.wirely.site/login?x=1" })).toBe("/projects");
+  });
+});
+
+describe("authPageReturnPath", () => {
+  const pathFor = (query: string) => authPageReturnPath(new URLSearchParams(query));
+
+  it("carries a landing page draft to the projects page", () => {
+    expect(pathFor("prompt=a%20booking%20page")).toBe("/projects?prompt=a%20booking%20page");
+    expect(pathFor(`prompt=${"x".repeat(600)}`)).toBe(`/projects?prompt=${"x".repeat(500)}`);
+  });
+
+  it("drops the draft when another page was asked for", () => {
+    expect(pathFor("next=/wire/123&prompt=hi")).toBe("/wire/123");
+  });
+
+  it("falls back to the projects page and never leaves the site", () => {
+    expect(pathFor("")).toBe("/projects");
+    expect(pathFor("next=//evil.example")).toBe("/projects");
+    expect(pathFor("redirect_url=https%3A%2F%2Fwww.wirely.site%2Fsetting%3Ftab%3Dmcp")).toBe("/setting?tab=mcp");
   });
 });

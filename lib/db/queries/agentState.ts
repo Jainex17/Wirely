@@ -57,6 +57,10 @@ export const setDesignTokens = async (projectId: string, tokens: DesignTokens) =
       .where(eq(projectPages.id, page.id));
     changed += 1;
   }
+  // Home caches a project's thumbnail by this timestamp.
+  if (changed > 0) {
+    await db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, projectId));
+  }
   return changed;
 };
 

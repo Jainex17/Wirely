@@ -8,7 +8,6 @@
  * to the agent in the response, and the two pages stay on the canvas for the
  * user to compare.
  */
-import sharp from "sharp";
 import { z } from "zod";
 
 import {
@@ -123,6 +122,7 @@ const MAX_INPUT_PIXELS = 1440 * MAX_CHECK_HEIGHT_PX * 4;
 
 /** Decodes a screenshot to RGBA at `width`, cut at the check height rather than squeezed. */
 const toRaw = async (image: Buffer, width: number) => {
+  const { default: sharp } = await import("sharp");
   const input = sharp(image, { limitInputPixels: MAX_INPUT_PIXELS });
   const metadata = await input.metadata();
   if (!metadata.width || !metadata.height) throw new Error("The screenshot has no size.");
@@ -149,6 +149,7 @@ const toRaw = async (image: Buffer, width: number) => {
  */
 const comparePixels = async (designPng: Buffer, buildImage: Buffer, designWidth: number) => {
   try {
+    const { default: sharp } = await import("sharp");
     const width = Math.max(1, Math.round(designWidth / DIFF_SCALE));
     const [design, build] = await Promise.all([toRaw(designPng, width), toRaw(buildImage, width)]);
     const pixels = diffPixels(

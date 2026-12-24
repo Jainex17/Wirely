@@ -119,7 +119,12 @@ The code uses two names for the same thing in places. Be precise when you talk t
 ## Things the layout will trick you on
 
 - **The middleware file is `proxy.ts`.** Next 16 renamed it. There is no `middleware.ts`. It runs
-  Clerk and protects `/wire/*` and `/setting/*`.
+  Clerk and protects `/projects/*`, `/wire/*`, `/setting/*`, `/share/*`, and `/mcp/*`. Its matcher
+  skips the public pages and the API routes that check their own token. `auth()` throws on a route
+  the matcher skips, and `test/proxy-matcher.test.ts` fails if one reads the session.
+- **`ClerkProvider` and the `Toaster` live in `app/(app)/layout.tsx`**, not the root layout, so the
+  public pages load no Clerk scripts. A page that signs a user in or raises a toast goes under
+  `app/(app)`.
 - **Auth is Clerk, not Neon Auth.** `app/api/auth/[...path]/route.ts` is a deprecated stub that
   returns 410. `lib/auth/session.ts` is the only session entry point, and it upserts the Clerk user
   into the `users` table on the way through.
@@ -205,7 +210,7 @@ work.
 - `app/api/wire/[id]/route.ts` is the pipeline. It is about 1700 lines and it is the highest risk
   file in the repo. Prefer extracting logic into `lib/` over growing it.
 - `app/` holds routes. Home is `page.tsx` plus `HomeClient.tsx` and `Landing.tsx`. The editor is
-  `wire/[id]/`. Settings are `setting/`.
+  `(app)/wire/[id]/`. Settings are `(app)/setting/`.
 - `components/` holds the UI. `Canvas.tsx` is the surface, `PageRenderer.tsx` is the page frame and
   preview, `WirePromptSidebar.tsx` is the chat and generation controls and the largest client file.
 - `lib/` holds the logic worth testing: prompts, planning types, output parsing, quality scoring,

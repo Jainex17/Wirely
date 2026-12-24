@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { toCanvasHtml } from "@/lib/canvasHtml";
 import { getPageFrameSize } from "@/lib/canvasScene";
-import { injectFrameMotion } from "@/lib/frameMotion";
-import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
-import { precompileFrameHtml } from "@/lib/tailwindFrameBrowser";
+import { hasTailwindRuntime, precompileFrameHtml, warmTailwindFrame } from "@/lib/tailwindFrameBrowser";
+
+const loadInertFrame = () => import("@/components/InertFrame");
+const InertFrame = dynamic(loadInertFrame, { ssr: false });
 
 interface PreviewPage {
   id: string;
@@ -18,22 +21,68 @@ interface PreviewPage {
 // than a desktop one.
 const SCALE = 0.1;
 
-type PreviewFrame = PreviewPage & { srcDoc: string };
-
 type PreviewState =
   | { status: "idle" | "loading" | "failed" }
-  | { status: "ready"; frames: PreviewFrame[] };
+  | { status: "ready"; pages: PreviewPage[] };
+
+const ignoreFrame = () => {};
+
+/**
+ * One page of a card, drawn the way the canvas draws an idle page: from its
+ * saved snapshot, or as inert DOM that is snapshotted for next time. The two
+ * share snapshots, so a project seen in the editor shows here at once.
+ */
+function ThumbnailFrame({ page }: { page: PreviewPage }) {
+  const source = page.htmlContent ?? "";
+  const { width, height } = getPageFrameSize({ deviceType: page.deviceType, iframeHtml: source }, "desktop");
+  const [html, setHtml] = useState<string | null>(null);
+  // Snapshots reach to the bottom of the page, and the card shows its top.
+  const [pageHeight, setPageHeight] = useState(height);
+  const growTo = useCallback((next: number) => setPageHeight(Math.max(height, Math.ceil(next))), [height]);
+
+  const compile = useCallback(() => {
+    void precompileFrameHtml(toCanvasHtml(source, height), { background: true }).then((compiled) => {
+      // Without its CSS the page would draw as bare text, so it stays blank.
+      if (!hasTailwindRuntime(compiled)) setHtml(compiled);
+    });
+  }, [height, source]);
+
+  return (
+    <div
+      className="relative shrink-0 overflow-hidden rounded-[2px] bg-white shadow-[0_6px_18px_-10px_rgb(0_0_0/0.8)]"
+      style={{ width: width * SCALE, height: height * SCALE }}
+    >
+      <div
+        className="absolute left-0 top-0 origin-top-left"
+        style={{ width, height: pageHeight, transform: `scale(${SCALE})` }}
+      >
+        <InertFrame
+          pageId={page.id}
+          source={source}
+          html={html}
+          isHtmlCurrent={html !== null}
+          onDomWanted={compile}
+          width={width}
+          viewportHeight={height}
+          isHidden={false}
+          preferSnapshot
+          canSnapshot
+          onMount={ignoreFrame}
+          onHeightChange={growTo}
+        />
+      </div>
+    </div>
+  );
+}
 
 /**
  * A home card's view of its canvas: the top screen of the first few pages side
  * by side and centred, running off both edges when they do not fit. It fetches
- * only once the card nears the viewport, and frames get the editor's
- * sanitizer, sandbox, and animation hold, so a long project list costs nothing
- * until it scrolls into view. Frames load the editor's precompiled Tailwind
- * CSS, so a screen of cards does not run the Tailwind browser compiler once
- * per frame.
+ * only once the card nears the viewport, so a long project list costs nothing
+ * until it scrolls into view. `version` changes with every write to the
+ * project, so the browser keeps each response until then.
  */
-export default function ProjectThumbnail({ projectId }: { projectId: string }) {
+export default function ProjectThumbnail({ projectId, version }: { projectId: string; version: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<PreviewState>({ status: "idle" });
 
@@ -47,21 +96,15 @@ export default function ProjectThumbnail({ projectId }: { projectId: string }) {
         if (!entry.isIntersecting) return;
         observer.disconnect();
         setState({ status: "loading" });
+        // Alongside the first preview rather than after it.
+        warmTailwindFrame();
+        loadInertFrame().catch(() => {});
         try {
-          const response = await fetch(`/api/projects/${projectId}/preview`);
+          const response = await fetch(`/api/projects/${projectId}/preview?v=${encodeURIComponent(version)}`);
           if (!response.ok) throw new Error(`Preview failed with ${response.status}`);
           const payload = (await response.json()) as { pages?: PreviewPage[] };
           const pages = (payload.pages ?? []).filter((page) => page.htmlContent?.trim());
-          const frames = await Promise.all(
-            pages.map(async (page) => ({
-              ...page,
-              srcDoc: injectFrameMotion(
-                await precompileFrameHtml(sanitizeIframeHtml(page.htmlContent ?? "")),
-                page.id,
-              ),
-            })),
-          );
-          if (!cancelled) setState({ status: "ready", frames });
+          if (!cancelled) setState({ status: "ready", pages });
         } catch {
           if (!cancelled) setState({ status: "failed" });
         }
@@ -73,9 +116,9 @@ export default function ProjectThumbnail({ projectId }: { projectId: string }) {
       cancelled = true;
       observer.disconnect();
     };
-  }, [projectId]);
+  }, [projectId, version]);
 
-  const frames = state.status === "ready" ? state.frames : [];
+  const pages = state.status === "ready" ? state.pages : [];
 
   return (
     <div
@@ -83,36 +126,16 @@ export default function ProjectThumbnail({ projectId }: { projectId: string }) {
       className="relative aspect-[16/10] overflow-hidden bg-background"
     >
       <div className="canvas-dots pointer-events-none absolute inset-0" />
-      {(state.status === "ready" && frames.length === 0) || state.status === "failed" ? (
+      {(state.status === "ready" && pages.length === 0) || state.status === "failed" ? (
         <p className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">
           {state.status === "failed" ? "Preview unavailable" : "Empty canvas"}
         </p>
       ) : null}
-      {frames.length > 0 ? (
+      {pages.length > 0 ? (
         <div className="absolute inset-0 flex items-center justify-center gap-2 transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.04]">
-          {frames.map((page) => {
-            const { width, height } = getPageFrameSize(
-              { deviceType: page.deviceType, iframeHtml: page.htmlContent },
-              "desktop",
-            );
-            return (
-              <div
-                key={page.id}
-                className="relative shrink-0 overflow-hidden rounded-[2px] bg-white shadow-[0_6px_18px_-10px_rgb(0_0_0/0.8)]"
-                style={{ width: width * SCALE, height: height * SCALE }}
-              >
-                <iframe
-                  title={page.title}
-                  srcDoc={page.srcDoc}
-                  sandbox="allow-scripts"
-                  tabIndex={-1}
-                  aria-hidden
-                  className="pointer-events-none absolute left-0 top-0 origin-top-left border-0"
-                  style={{ width, height, transform: `scale(${SCALE})` }}
-                />
-              </div>
-            );
-          })}
+          {pages.map((page) => (
+            <ThumbnailFrame key={page.id} page={page} />
+          ))}
         </div>
       ) : null}
     </div>

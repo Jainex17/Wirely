@@ -1,5 +1,5 @@
-import SettingsClient from "@/app/setting/SettingsClient";
-import { loadSettingsProps } from "@/app/setting/loadSettingsProps";
+import SettingsClient from "@/app/(app)/setting/SettingsClient";
+import { loadSettingsProps } from "@/app/(app)/setting/loadSettingsProps";
 
 /** Settings over the page the user was on, when a link inside the app opened /setting. */
 export default async function SettingModalPage({

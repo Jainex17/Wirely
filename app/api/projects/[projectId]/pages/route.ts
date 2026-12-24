@@ -202,7 +202,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "A page changed since this edit. Nothing was saved." }, { status: 409 });
     }
 
-    return NextResponse.json({ pages: updated });
+    // The editor already holds what it saved, so the HTML is not sent back.
+    return NextResponse.json({ success: true });
   } catch (error) {
     logger.error("projects_pages_batch_update_failed", { error });
     return NextResponse.json({ error: "Failed to update pages." }, { status: 500 });
