@@ -78,7 +78,7 @@ export async function GET(request: Request, context: RouteContext) {
       // stopped. The overlap is added back since the next poll takes it off.
       const { resumeFrom, ...rest } = changes;
       const nextCursor = resumeFrom
-        ? new Date(resumeFrom.getTime() - 1 + CHANGE_CURSOR_OVERLAP_MS).toISOString()
+        ? new Date(resumeFrom.getTime() + CHANGE_CURSOR_OVERLAP_MS).toISOString()
         : cursor;
       return NextResponse.json({ ...rest, cursor: nextCursor }, { status: 200 });
     }

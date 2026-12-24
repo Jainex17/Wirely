@@ -23,6 +23,7 @@ import {
   escapeAttribute,
   findNodeSpan,
   hashString,
+  INLINE_COLOR_ATTRIBUTES,
   isSelfClosing,
   NODE_ID_ATTRIBUTE,
   NODE_ID_FORMAT,
@@ -112,8 +113,9 @@ const unquote = (raw: string | null | undefined) => (raw ?? "").replace(/^(["'])
 
 const quote = (value: string) => `"${escapeAttribute(value)}"`;
 
-// Which link is current is about the page a copy is on, never the component.
-const COPY_ONLY_ATTRIBUTES = new Set(["aria-current"]);
+// About one copy, never the component: which link is the current page, and what
+// color the inspector's Reset goes back to.
+const COPY_ONLY_ATTRIBUTES = new Set<string>(["aria-current", ...Object.values(INLINE_COLOR_ATTRIBUTES)]);
 
 const LINK_ATTRIBUTES = [NODE_ID_ATTRIBUTE, PART_ATTRIBUTE, COMPONENT_ATTRIBUTE];
 

@@ -30,6 +30,7 @@ import {
   formatGradient,
   getNodeHtml,
   type Gradient,
+  INLINE_COLOR_ATTRIBUTES,
   NODE_STYLE_PROPERTIES,
   type NodeColorProperty,
   type NodeStyleProperty,
@@ -105,9 +106,14 @@ export default function NodeInspector({ projectId, variant }: NodeInspectorProps
   }
   const exists = findNodeSpan(source, selectedNode.nodeId) !== null;
   const text = exists ? getNodeText(source, selectedNode.nodeId) : null;
-  // Reset only undoes a color set here, which is written as an arbitrary value class.
+  // Reset only undoes a color set here, an arbitrary value class or a replaced inline color.
   const classes = ` ${getNodeAttribute(source, selectedNode.nodeId, "class") ?? ""}`;
-  const overrides = { text: classes.includes(" text-[#"), bg: classes.includes(" bg-[#") };
+  const isInline = (property: NodeColorProperty) =>
+    getNodeAttribute(source, selectedNode.nodeId, INLINE_COLOR_ATTRIBUTES[property]) !== null;
+  const overrides = {
+    text: classes.includes(" text-[#") || isInline("text"),
+    bg: classes.includes(" bg-[#") || isInline("bg"),
+  };
   const inlineStyles = exists ? getNodeStyle(source, selectedNode.nodeId) : {};
   const link = readPageLinks(source).find((candidate) => candidate.nodeId === selectedNode.nodeId) ?? null;
 

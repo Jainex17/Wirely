@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
+import { toast } from "@/components/ui/sonner";
 import { removeNode } from "@/lib/pageTree";
 import {
   applyPartToAllCopies,
@@ -211,24 +212,70 @@ describe("linked components", () => {
     );
   });
 
-  it("shows the pages the server updated after applying an element to all copies", async () => {
-    open(copy("Start"), "a1");
-    const sent: unknown[] = [];
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      sent.push(JSON.parse(String(init?.body)));
+  /** Answers component changes as the server does, and records what is sent. */
+  const componentServer = (onChange?: () => void) => {
+    const versions = [nav.html];
+    const sent: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push(body);
+      if (!url.includes("/components/")) return Response.json({});
+      onChange?.();
+      versions.push(typeof body.restoreVersion === "number" ? versions[body.restoreVersion - 1] : nav.html.replace("Home", "Start"));
+      const version = versions.length;
       return Response.json({
-        component: { ...nav, version: 2 },
-        pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }],
-        pageCount: 1,
+        component: { ...nav, version, html: versions[version - 1] },
+        previous: { version: version - 1, html: versions[version - 2] },
+        pageCount: 2,
         stale: [],
         unlinked: [],
       });
     }) as typeof fetch;
+    return sent;
+  };
+  const labels = () =>
+    ["page-1", "page-2"].map((pageId) => /<a [^>]*>([^<]*)</.exec(htmlOf(pageId) ?? "")?.[1]);
+  /** Runs Apply and returns its toast's Undo. */
+  const applyWithUndo = async () => {
+    const success = toast.success;
+    let undo = async () => {};
+    toast.success = ((_message: unknown, options: { action: { onClick: () => void } }) => {
+      undo = async () => {
+        options.action.onClick();
+        for (let turn = 0; turn < 5; turn += 1) await settle();
+      };
+      return 0;
+    }) as unknown as typeof toast.success;
     await applyPartToAllCopies("project");
-    expect(sent).toEqual([{ copyHtml: copy("Start"), partKey: "bb" }]);
-    expect(htmlOf("page-2")).toBe("<p>updated</p>");
+    toast.success = success;
+    return undo;
+  };
+
+  it("shows an applied element on every frame, and undoes it without the copies' own text", async () => {
+    open(copy("Start"), "a1");
+    useEditorStore.getState().setPageHtml("page-2", copy("Home"));
+    const sent = componentServer();
+    const undo = await applyWithUndo();
+    expect(sent[0]).toEqual({ copyHtml: copy("Start"), partKey: "bb" });
+    expect(labels()).toEqual(["Start", "Start"]);
     expect(useEditorStore.getState().components[0].version).toBe(2);
+
+    await undo();
+    expect(sent[1]).toEqual({ restoreVersion: 1 });
+    expect(labels()).toEqual(["Start", "Home"]);
     expect(useEditorStore.getState().pendingSaveCount).toBe(0);
+  });
+
+  it("keeps an edit made while the undo runs", async () => {
+    open(copy("Start"), "a1");
+    let isUndoing = false;
+    componentServer(() => {
+      if (isUndoing) commitPageEdit("project", "page-1", (html) => html.replace("Start", "Newer"));
+    });
+    const undo = await applyWithUndo();
+    isUndoing = true;
+    await undo();
+    expect(labels()[0]).toBe("Newer");
   });
 
   it("applies the element that was picked, even when another is picked before its save lands", async () => {
@@ -236,7 +283,7 @@ describe("linked components", () => {
     const sent: unknown[] = [];
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
       sent.push(JSON.parse(String(init?.body)));
-      return Response.json({ component: nav, pages: [], pageCount: 0, stale: [], unlinked: [] });
+      return Response.json({ component: nav, previous: null, pageCount: 0, stale: [], unlinked: [] });
     }) as typeof fetch;
     useEditorStore.getState().beginSaving();
     const applied = applyPartToAllCopies("project");
@@ -250,12 +297,19 @@ describe("linked components", () => {
 
   it("leaves the updated pages to the poll when a save started meanwhile", async () => {
     open(copy("Start"), "a1");
+    useEditorStore.getState().setPageHtml("page-2", copy("Home"));
     globalThis.fetch = (async () => {
       useEditorStore.getState().beginSaving();
       useEditorStore.getState().endSaving();
-      return Response.json({ component: nav, pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }], pageCount: 1, stale: [], unlinked: [] });
+      return Response.json({
+        component: { ...nav, version: 2, html: nav.html.replace("Home", "Start") },
+        previous: { version: 1, html: nav.html },
+        pageCount: 0,
+        stale: [],
+        unlinked: [],
+      });
     }) as unknown as typeof fetch;
     await applyPartToAllCopies("project");
-    expect(htmlOf("page-2")).toBe('<p data-wirely-id="p2">Two</p>');
+    expect(htmlOf("page-2")).toBe(copy("Home"));
   });
 });

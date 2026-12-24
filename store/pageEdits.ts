@@ -12,6 +12,7 @@ import {
   findBrokenCopy,
   findCopy,
   listCopies,
+  type ComponentVersion,
   type ProjectComponent,
   renderCopy,
   renderFirstCopy,
@@ -38,6 +39,7 @@ import {
   transferNode,
   wrapNode,
 } from "@/lib/pageTree";
+import { PAGE_HTML_MAX_CHARS } from "@/lib/types";
 import { readArtboardSize } from "@/lib/vectorArtboard";
 import { getCanvasFrame } from "@/store/canvasDrop";
 import { useEditorStore } from "@/store/useEditorStore";
@@ -552,17 +554,24 @@ const savesSettled = () =>
 
 interface ComponentChangeAnswer {
   component: ProjectComponent;
-  pages: Array<{ id: string; htmlContent: string }>;
+  /** The version before this one. */
+  previous: ComponentVersion | null;
   pageCount: number;
   stale: string[];
   unlinked: string[];
 }
 
-/** Sends a change to a component and shows the pages it reached. Null when it failed, which the user is told. */
+const withHistory = (component: ProjectComponent, versions: Array<ComponentVersion | null | undefined>) => ({
+  ...component,
+  history: versions.filter((version) => version != null),
+});
+
+/** Sends a change to a component and shows it on every page. Null when it failed, which the user is told. */
 const changeComponent = async (projectId: string, componentId: string, change: Record<string, unknown>) => {
   const { beginSaving, endSaving } = useEditorStore.getState();
   beginSaving();
   const { savesStarted } = useEditorStore.getState();
+  const known = findComponent(componentId.toLowerCase());
   let saved: ComponentChangeAnswer;
   try {
     const response = await fetch(`/api/projects/${projectId}/components/${componentId}`, {
@@ -590,9 +599,15 @@ const changeComponent = async (projectId: string, componentId: string, change: R
   );
   if (saved.stale.length > 0) toast.error(`Not updated: ${saved.stale.join(", ")}. The frame is too large or kept changing.`);
   if (saved.unlinked.length > 0) toast.error(`A copy on ${saved.unlinked.join(", ")} was detached to keep its own text.`);
-  // A save made since the request is newer than these pages. The poll brings them then.
+  // The pages as the server made them. When a save was made meanwhile the poll
+  // brings them instead, since that save may not have them yet.
   if (state.pendingSaveCount === 0 && state.savesStarted === savesStarted) {
-    for (const page of saved.pages) state.setPageHtml(page.id, page.htmlContent);
+    const source = withHistory(saved.component, [saved.previous, known]);
+    for (const page of state.pages) {
+      const html = page.iframeHtml ?? "";
+      const next = syncComponents(html, [source], PAGE_HTML_MAX_CHARS);
+      if (next !== html) state.setPageHtml(page.id, next);
+    }
   }
   return saved;
 };
@@ -617,16 +632,20 @@ export const applyPartToAllCopies = async (projectId: string) => {
 
   // Cmd+Z covers one browser's edits to a frame. This reached every frame, so it has its own way back.
   const undo = async () => {
-    const untouched = saved.pages.filter((page) => pageHtml(page.id) === page.htmlContent);
     const restored = await changeComponent(projectId, component.id, { restoreVersion: saved.component.version - 1 });
     if (!restored) return;
     // A copy that already had this change of its own looks, to the server, like
     // one that got it from the component, so it was put back too. What the
     // frame held before tells them apart.
-    const source = { ...restored.component, history: [{ version: component.version, html: component.html }] };
-    for (const page of untouched) {
-      const html = syncComponents(before.get(page.id) ?? "", [source]);
-      if (html && html !== pageHtml(page.id)) commitPageEdit(projectId, page.id, () => html, { record: false });
+    const applied = withHistory(saved.component, [saved.previous, component]);
+    const undone = withHistory(restored.component, [restored.previous, saved.previous, component]);
+    for (const [pageId, html] of before) {
+      const afterApply = syncComponents(html, [applied], PAGE_HTML_MAX_CHARS);
+      const afterUndo = syncComponents(afterApply, [undone], PAGE_HTML_MAX_CHARS);
+      const wanted = syncComponents(html, [undone], PAGE_HTML_MAX_CHARS);
+      // A frame edited since, even while the undo ran, keeps that edit.
+      if (wanted === afterUndo || ![afterApply, afterUndo].includes(pageHtml(pageId) ?? "")) continue;
+      commitPageEdit(projectId, pageId, () => wanted, { record: false });
     }
   };
   toast.success(`Updated "${component.name}" on ${saved.pageCount} ${saved.pageCount === 1 ? "frame" : "frames"}.`, {

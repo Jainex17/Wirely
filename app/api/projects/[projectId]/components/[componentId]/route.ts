@@ -6,7 +6,6 @@ import { getProjectForUser } from "@/lib/db/queries/projects";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
 import { isUuid } from "@/lib/projectComments";
-import { MAX_RESPONSE_HTML_CHARS } from "@/lib/pageChanges";
 import { changeProjectComponent, type ComponentChange } from "@/lib/projectPages";
 
 export const runtime = "nodejs";
@@ -24,8 +23,9 @@ const readChange = ({ copyHtml, partKey, restoreVersion }: Record<string, unknow
 
 /**
  * Takes one element of a copy into the component, or restores a past version,
- * and updates every page. Answers with the pages that changed, or none when they
- * are too large for one response, in which case the editor's poll brings them.
+ * and updates every page. Answers with the version before this one, from which
+ * the editor renders the change into its own pages: all of a project's pages can
+ * be more than one response holds.
  */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
@@ -45,11 +45,10 @@ export async function PATCH(request: Request, context: RouteContext) {
     }
     const saved = await changeProjectComponent(projectId, componentId, change);
     if (!saved.ok) return NextResponse.json({ error: saved.error }, { status: 409 });
-    const { id, name, html, version, codePath } = saved.component;
-    const chars = saved.pages.reduce((total, page) => total + page.htmlContent.length, 0);
+    const { id, name, html, version, codePath, history } = saved.component;
     return NextResponse.json({
       component: { id, name, html, version, codePath },
-      pages: chars > MAX_RESPONSE_HTML_CHARS ? [] : saved.pages.map((page) => ({ id: page.id, htmlContent: page.htmlContent })),
+      previous: history[0] ?? null,
       pageCount: saved.pages.length,
       stale: saved.stale,
       unlinked: saved.unlinked,

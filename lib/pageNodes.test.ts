@@ -130,12 +130,17 @@ describe("node lookups and edits", () => {
 
     // An inline color would win over a class, so it is the one that changes.
     const inline = '<p data-wirely-id="p1" style="color: rgb(1, 2, 3); gap: 8px">A</p>';
-    expect(setNodeColor(inline, "p1", "text", "#FF0000")).toBe(
-      '<p data-wirely-id="p1" style="gap: 8px; color: #ff0000">A</p>',
+    const red = setNodeColor(setNodeColor(inline, "p1", "text", "#00FF00") ?? "", "p1", "text", "#FF0000") ?? "";
+    expect(red).toBe(
+      '<p data-wirely-id="p1" style="gap: 8px; color: #ff0000" data-wirely-inline-text="rgb(1, 2, 3)">A</p>',
     );
-    expect(setNodeColor('<p data-wirely-id="p1" style="background: url(x.png) center">A</p>', "p1", "bg", "#00FF00")).toBe(
-      '<p data-wirely-id="p1" style="background: url(x.png) center; background-color: #00ff00">A</p>',
+    expect(setNodeColor(red, "p1", "text", null)).toBe(
+      '<p data-wirely-id="p1" style="gap: 8px; color: rgb(1, 2, 3)">A</p>',
     );
+    const pictured = '<p data-wirely-id="p1" style="background: url(x.png) center">A</p>';
+    const filled = setNodeColor(pictured, "p1", "bg", "#00FF00") ?? "";
+    expect(filled).toContain('style="background: url(x.png) center; background-color: #00ff00"');
+    expect(setNodeColor(filled, "p1", "bg", null)).toBe(pictured);
   });
 });
 

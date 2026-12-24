@@ -1,23 +1,32 @@
-// The host refuses a response over 4.5 MB. HTML grows in JSON and in UTF-8.
-export const MAX_RESPONSE_HTML_CHARS = 3_000_000;
+// The host refuses a response over 4.5 MB. The rest is room for the other fields.
+const MAX_RESPONSE_HTML_BYTES = 4_000_000;
+
+const jsonBytes = (html: string) => new TextEncoder().encode(JSON.stringify(html)).length;
 
 /**
  * The changed pages one poll can carry. A component or token change rewrites
  * every page at once, which on a large project is more than one response holds.
  * The oldest changes go first, and `resumeFrom` is when the last one sent
- * changed, or null when all of them fit. The order of `changed` is kept.
+ * changed, or null when all of them fit. Pages changed at that same moment go
+ * along even past the limit, so the next poll always starts on new ones. The
+ * order of `changed` is kept.
  */
 export const takeChangeBatch = <Change extends { htmlContent: string; updatedAt: Date }>(
   changed: Change[],
-  maxChars = MAX_RESPONSE_HTML_CHARS,
+  maxBytes = MAX_RESPONSE_HTML_BYTES,
 ) => {
-  let chars = 0;
   const oldestFirst = [...changed].sort((a, b) => a.updatedAt.getTime() - b.updatedAt.getTime());
-  const taken = oldestFirst.filter((page, index) => {
-    chars += page.htmlContent.length;
-    return index === 0 || chars <= maxChars;
-  });
-  if (taken.length === changed.length) return { batch: changed, resumeFrom: null };
-  const sent = new Set(taken);
-  return { batch: changed.filter((page) => sent.has(page)), resumeFrom: taken[taken.length - 1].updatedAt };
+  let bytes = 0;
+  let last: Change | undefined;
+  const sent = new Set<Change>();
+  for (const page of oldestFirst) {
+    bytes += jsonBytes(page.htmlContent);
+    if (last && bytes > maxBytes && page.updatedAt.getTime() !== last.updatedAt.getTime()) break;
+    sent.add(page);
+    last = page;
+  }
+  return {
+    batch: changed.filter((page) => sent.has(page)),
+    resumeFrom: last && sent.size < changed.length ? last.updatedAt : null,
+  };
 };

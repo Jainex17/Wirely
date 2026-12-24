@@ -388,6 +388,12 @@ export const setNodeText = (html: string, nodeId: string, text: string) => {
 
 export type NodeColorProperty = "text" | "bg";
 
+/** Hold an element's own inline color while one set in the inspector replaces it. */
+export const INLINE_COLOR_ATTRIBUTES = {
+  text: "data-wirely-inline-text",
+  bg: "data-wirely-inline-bg",
+} as const satisfies Record<NodeColorProperty, string>;
+
 const TAILWIND_COLOR_NAMES =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 
@@ -415,12 +421,24 @@ export const setNodeColor = (
   if (!span) return null;
 
   // An inline color would win over the class, so it is set inline too, last,
-  // which leaves an image in a `background` shorthand alone.
+  // which leaves an image in a `background` shorthand alone. The value it had
+  // is kept on the element for the way back.
   const inline = splitDeclarations(unescapeAttribute(getNodeAttribute(html, nodeId, "style") ?? ""));
   const name = property === "text" ? "color" : "background-color";
+  const rest = inline.filter((declaration) => declarationName(declaration) !== name);
+  const original = getNodeAttribute(html, nodeId, INLINE_COLOR_ATTRIBUTES[property]);
+  if (color === null && original !== null) {
+    const value = unescapeAttribute(original);
+    const restored = [...rest, ...(value ? [`${name}: ${value}`] : [])].join("; ");
+    const next = setNodeAttribute(html, nodeId, "style", restored);
+    return next && removeNodeAttribute(next, nodeId, INLINE_COLOR_ATTRIBUTES[property]);
+  }
   if (color !== null && inline.some((declaration) => [name, name.split("-")[0]].includes(declarationName(declaration)))) {
-    const rest = inline.filter((declaration) => declarationName(declaration) !== name);
-    return setNodeAttribute(html, nodeId, "style", [...rest, `${name}: ${color.toLowerCase()}`].join("; "));
+    const current = inline.findLast((declaration) => declarationName(declaration) === name) ?? "";
+    const next = setNodeAttribute(html, nodeId, "style", [...rest, `${name}: ${color.toLowerCase()}`].join("; "));
+    return next === null || original !== null
+      ? next
+      : setNodeAttribute(next, nodeId, INLINE_COLOR_ATTRIBUTES[property], current.slice(current.indexOf(":") + 1).trim());
   }
 
   const openTag = html.slice(span.start, span.openEnd);
