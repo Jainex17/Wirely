@@ -14,6 +14,7 @@ import ImportDialog from "@/components/ImportDialog";
 import ShareProjectButton from "@/components/ShareProjectButton";
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
+import { useEditorStore } from "@/store/useEditorStore";
 import { parseProjectTitle, PROJECT_TITLE_MAX_CHARS, saveProjectTitle } from "@/lib/projectTitle";
 
 export const ProjectChromeContext = createContext<{
@@ -58,11 +59,16 @@ function ProjectTitle({ className }: { className: string }) {
     if (!title || title === projectTitle) return;
     const previous = projectTitle;
     setProjectTitle(title);
+    // Counted as a save, so a poll that overlaps it cannot bring back the old name.
+    const { beginSaving, endSaving } = useEditorStore.getState();
+    beginSaving();
     try {
       setProjectTitle(await saveProjectTitle(projectId, title));
     } catch (error) {
       setProjectTitle(previous);
       toast.error(error instanceof Error ? error.message : "Could not rename the project.");
+    } finally {
+      endSaving();
     }
   };
 

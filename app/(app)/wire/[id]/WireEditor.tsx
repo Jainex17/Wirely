@@ -159,8 +159,7 @@ export default function WireEditor({
     if (initialArrangement) applyCanvasArrangement(initialArrangement);
   }, [applyCanvasArrangement, hydratePageLayout, initialArrangement, wireId]);
 
-  // The last title the server sent. A poll that left before a rename carries
-  // the old title, which must not undo it, so only a change counts.
+  // The last title the server sent, so only a change made elsewhere is applied.
   const setProjectTitle = use(ProjectChromeContext)?.setProjectTitle;
   const serverTitleRef = useRef(initialProject.projectTitle);
 
@@ -180,8 +179,11 @@ export default function WireEditor({
 
     const poll = async () => {
       if (inFlight || document.visibilityState !== "visible") return;
+      const { pendingSaveCount: savesPending, savesStarted: savesBefore } = useEditorStore.getState();
+      // The server could read the row before the save lands and answer after,
+      // which the check below cannot see. The next tick asks again.
+      if (savesPending > 0) return;
       inFlight = true;
-      const savesBefore = useEditorStore.getState().savesStarted;
       try {
         const response = await fetch(
           `/api/projects/${wireId}/pages?since=${encodeURIComponent(cursor)}`,
@@ -192,17 +194,17 @@ export default function WireEditor({
           cursor: string;
           projectTitle: string;
         };
-        // A new project gets its title from a model a moment after it opens.
-        if (payload.projectTitle !== serverTitleRef.current) {
-          serverTitleRef.current = payload.projectTitle;
-          setProjectTitle?.(payload.projectTitle);
-        }
         // A poll that overlapped a save may carry the page from before it, and
         // applying that would undo the edit. Keep the old cursor then, so the
         // next poll asks for these changes again.
         const { pendingSaveCount, savesStarted } = useEditorStore.getState();
         if (pendingSaveCount > 0 || savesStarted !== savesBefore) return;
         cursor = payload.cursor;
+        // A new project gets its title from a model a moment after it opens.
+        if (payload.projectTitle !== serverTitleRef.current) {
+          serverTitleRef.current = payload.projectTitle;
+          setProjectTitle?.(payload.projectTitle);
+        }
         if (payload.changed.length > 0) lastChangeAt = Date.now();
         applyServerPageChanges(payload);
         // After the pages, so an arrangement can place a page the agent just added.

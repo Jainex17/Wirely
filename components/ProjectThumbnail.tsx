@@ -79,10 +79,10 @@ function ThumbnailFrame({ page }: { page: PreviewPage }) {
  * A home card's view of its canvas: the top screen of the first few pages side
  * by side and centred, running off both edges when they do not fit. It fetches
  * only once the card nears the viewport, so a long project list costs nothing
- * until it scrolls into view. `version` changes with every write to the
- * project, so the browser keeps each response until then.
+ * until it scrolls into view. The browser keeps each response, and the server
+ * answers a repeat visit without the pages when the project has not changed.
  */
-export default function ProjectThumbnail({ projectId, version }: { projectId: string; version: string }) {
+export default function ProjectThumbnail({ projectId }: { projectId: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<PreviewState>({ status: "idle" });
 
@@ -100,7 +100,7 @@ export default function ProjectThumbnail({ projectId, version }: { projectId: st
         warmTailwindFrame();
         loadInertFrame().catch(() => {});
         try {
-          const response = await fetch(`/api/projects/${projectId}/preview?v=${encodeURIComponent(version)}`);
+          const response = await fetch(`/api/projects/${projectId}/preview`);
           if (!response.ok) throw new Error(`Preview failed with ${response.status}`);
           const payload = (await response.json()) as { pages?: PreviewPage[] };
           const pages = (payload.pages ?? []).filter((page) => page.htmlContent?.trim());
@@ -116,7 +116,7 @@ export default function ProjectThumbnail({ projectId, version }: { projectId: st
       cancelled = true;
       observer.disconnect();
     };
-  }, [projectId, version]);
+  }, [projectId]);
 
   const pages = state.status === "ready" ? state.pages : [];
 

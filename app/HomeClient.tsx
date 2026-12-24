@@ -611,10 +611,7 @@ export default function HomeClient({ initialData }: HomeClientProps) {
                   onPointerEnter={() => router.prefetch(`/wire/${project.id}`)}
                   className="block overflow-hidden rounded-xl border border-border bg-card transition-[border-color,transform] duration-200 hover:border-foreground/20 active:scale-[0.99]"
                 >
-                  <ProjectThumbnail
-                    projectId={project.id}
-                    version={new Date(project.updatedAt).toISOString()}
-                  />
+                  <ProjectThumbnail projectId={project.id} />
                   <div className="border-t border-border px-4 py-3">
                     <p className="truncate pr-8 text-sm font-medium text-foreground">
                       {project.title}
