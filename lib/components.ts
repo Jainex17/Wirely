@@ -17,13 +17,11 @@
  */
 import { sanitizeFragment } from "@/lib/iframeSecurity";
 import {
-  ATTRIBUTE_PATTERN,
+  ARTBOARD_MARKER,
   colorClassPattern,
   declarationName,
   escapeAttribute,
-  findElementClose,
   findNodeSpan,
-  forEachVisibleElement,
   hashString,
   isSelfClosing,
   NODE_ID_ATTRIBUTE,
@@ -79,21 +77,43 @@ const readStamp = (value: string) => {
 /** Attribute names to raw source values, quotes included. A bare attribute is null. */
 type Attributes = Map<string, string | null>;
 
-const parseAttributes = (source: string): Attributes => {
+const NAME_PATTERN = /[^\s"'>/=]+/y;
+const VALUE_PATTERN = /\s*=\s*("[^"]*"|'[^']*'|[^\s>"']+)/y;
+
+/**
+ * Reads attributes one at a time, each from where the last ended. A pattern
+ * searched over the whole tag takes quadratic time on a long run of spaces,
+ * which a page can hold.
+ */
+const parseAttributes = (source: string) => {
   const attributes: Attributes = new Map();
-  for (const match of source.matchAll(ATTRIBUTE_PATTERN)) {
-    const name = match[1].toLowerCase();
-    if (!attributes.has(name)) attributes.set(name, match[2] ?? null);
+  const spans = new Map<string, { start: number; end: number }>();
+  let at = 0;
+  while (at < source.length) {
+    NAME_PATTERN.lastIndex = at;
+    const name = NAME_PATTERN.exec(source)?.[0].toLowerCase();
+    if (!name) {
+      at += 1;
+      continue;
+    }
+    const start = at;
+    at += name.length;
+    VALUE_PATTERN.lastIndex = at;
+    const value = VALUE_PATTERN.exec(source);
+    if (value) at += value[0].length;
+    if (attributes.has(name)) continue;
+    attributes.set(name, value?.[1] ?? null);
+    spans.set(name, { start, end: at });
   }
-  return attributes;
+  return { attributes, spans };
 };
 
 const unquote = (raw: string | null | undefined) => (raw ?? "").replace(/^(["'])([\s\S]*)\1$/, "$2");
 
-const readAttribute = (tag: Tag, name: string) => {
-  const attributes = parseAttributes(tag.attributes);
-  return attributes.has(name) ? unescapeAttribute(unquote(attributes.get(name))) : null;
-};
+const quote = (value: string) => `"${escapeAttribute(value)}"`;
+
+// Which link is current is about the page a copy is on, never the component.
+const COPY_ONLY_ATTRIBUTES = new Set(["aria-current"]);
 
 const LINK_ATTRIBUTES = [NODE_ID_ATTRIBUTE, PART_ATTRIBUTE, COMPONENT_ATTRIBUTE];
 
@@ -104,47 +124,108 @@ interface Part {
   /** Every attribute but the three that link a copy. */
   attributes: Attributes;
   start: number;
-  openEnd: number;
+  end: number;
   isSelfClosed: boolean;
-  /** The content of an element with no child tags, or null. */
-  text: string | null;
+  /** The text runs directly inside it, trimmed. */
+  texts: string[];
+  /** The start of all the text inside it, its children's included. */
+  label: string;
 }
 
-/** The elements of a fragment in document order. An <svg> is one part. */
-const parseParts = (html: string): Part[] => {
-  const parts: Part[] = [];
-  forEachVisibleElement(html, (tag) => {
-    const attributes = parseAttributes(tag.attributes);
-    const partKey = unquote(attributes.get(PART_ATTRIBUTE)) || null;
-    for (const name of LINK_ATTRIBUTES) attributes.delete(name);
-    const next = html.indexOf("<", tag.end);
-    const isTextOnly =
-      !isSelfClosing(tag) &&
-      !OPAQUE_TAGS.has(tag.name) &&
-      next !== -1 &&
-      html.slice(next, next + 2 + tag.name.length).toLowerCase() === `</${tag.name}`;
-    parts.push({
-      tag: tag.name,
-      nodeId: readNodeId(tag.attributes),
-      partKey,
-      attributes,
-      start: tag.start,
-      openEnd: tag.end,
-      isSelfClosed: tag.attributes.trimEnd().endsWith("/"),
-      text: isTextOnly ? html.slice(tag.end, next) : null,
-    });
-  });
-  return parts;
+/** A stretch of source a copy can change: an opening tag, or a run of text and which one of its element's it is. */
+type Field =
+  | { kind: "tag"; part: Part; start: number; end: number }
+  | { kind: "text"; part: Part; index: number; start: number; end: number };
+
+const LABEL_CHARS = 120;
+
+/**
+ * A fragment's elements and text in document order. Everything between the
+ * fields (closing tags, <style>, comments, the inside of an <svg>) is layout.
+ * An element with no child tags always has one text run, even when it is empty.
+ */
+const parseFields = (html: string): Field[] => {
+  const fields: Field[] = [];
+  const open: Array<{ name: string; part: Part | null; openEnd: number }> = [];
+  // How many of each tag are open, so a stray closing tag is not searched for.
+  const openCounts = new Map<string, number>();
+  let opaque: { name: string; depth: number } | null = null;
+  let cursor = 0;
+  for (const tag of scanTags(html)) {
+    if (opaque) {
+      if (tag.name === opaque.name && (tag.isClosing || !isSelfClosing(tag))) opaque.depth += tag.isClosing ? -1 : 1;
+      if (opaque.depth === 0) opaque = null;
+      cursor = tag.end;
+      continue;
+    }
+
+    const parent = open.at(-1);
+    const text = html.slice(cursor, tag.start);
+    const isWhole = tag.isClosing && parent?.name === tag.name && parent.openEnd === cursor;
+    if (parent?.part && !text.includes("<") && (isWhole || text.trim())) {
+      const start = isWhole ? cursor : cursor + text.length - text.trimStart().length;
+      const end = isWhole ? tag.start : cursor + text.trimEnd().length;
+      fields.push({ kind: "text", part: parent.part, index: parent.part.texts.length, start, end });
+      parent.part.texts.push(text.trim());
+      // From the inside out. Once one label is full, so are those around it.
+      for (let index = open.length - 1; index >= 0; index -= 1) {
+        const { part } = open[index];
+        if (!part) continue;
+        if (part.label.length >= LABEL_CHARS) break;
+        part.label += `${text.trim().slice(0, LABEL_CHARS)} `;
+      }
+    }
+    cursor = tag.end;
+
+    if (tag.isClosing) {
+      let isOpen = (openCounts.get(tag.name) ?? 0) > 0;
+      while (isOpen) {
+        const closed = open.pop();
+        if (!closed) break;
+        openCounts.set(closed.name, (openCounts.get(closed.name) ?? 1) - 1);
+        isOpen = closed.name !== tag.name;
+      }
+      continue;
+    }
+    let part: Part | null = null;
+    if (!SKIPPED_TAGS.has(tag.name)) {
+      const { attributes } = parseAttributes(tag.attributes);
+      const partKey = unquote(attributes.get(PART_ATTRIBUTE)) || null;
+      for (const name of LINK_ATTRIBUTES) attributes.delete(name);
+      part = {
+        tag: tag.name,
+        nodeId: readNodeId(tag.attributes),
+        partKey,
+        attributes,
+        start: tag.start,
+        end: tag.end,
+        isSelfClosed: tag.attributes.trimEnd().endsWith("/"),
+        texts: [],
+        label: "",
+      };
+      fields.push({ kind: "tag", part, start: tag.start, end: tag.end });
+    }
+    if (isSelfClosing(tag)) continue;
+    if (part && OPAQUE_TAGS.has(tag.name) && !ARTBOARD_MARKER.test(tag.attributes)) {
+      opaque = { name: tag.name, depth: 1 };
+    } else {
+      open.push({ name: tag.name, part, openEnd: tag.end });
+      openCounts.set(tag.name, (openCounts.get(tag.name) ?? 0) + 1);
+    }
+  }
+  return fields;
 };
 
-/** The fragment with each part's opening tag and text replaced by what `render` returns. */
-const renderParts = (html: string, parts: Part[], render: (part: Part, index: number) => string) => {
+const partsOf = (fields: Field[]) => fields.flatMap((field) => (field.kind === "tag" ? [field.part] : []));
+
+/** The fragment with each field replaced by what `render` returns. */
+const renderFields = (html: string, fields: Field[], render: (field: Field) => string) => {
   const pieces: string[] = [];
   let last = 0;
-  parts.forEach((part, index) => {
-    pieces.push(html.slice(last, part.start), render(part, index));
-    last = part.openEnd + (part.text?.length ?? 0);
-  });
+  for (const field of fields) {
+    pieces.push(html.slice(last, field.start), render(field));
+    last = field.end;
+  }
   pieces.push(html.slice(last));
   return pieces.join("");
 };
@@ -156,20 +237,19 @@ const openTag = (part: Part, links: Array<[string, string | null]>, attributes: 
 };
 
 /**
- * The fragment's layout: which part sits where, and everything between them,
- * without attributes or text. Two fragments with the same layout differ only
- * in what a copy may change.
+ * The fragment's layout: which part and which text sit where, and everything
+ * between them, without attributes, words, or spacing. Two fragments with the
+ * same layout differ only in what a copy may change.
  */
 const layoutOf = (html: string, key: (part: Part) => string | null) =>
-  renderParts(html, parseParts(html), (part) => `<${part.tag}#${key(part) ?? ""}>${part.text === null ? "" : "#text"}`).replace(
-    /\s+/g,
-    " ",
-  );
+  renderFields(html, parseFields(html), (field) =>
+    field.kind === "tag" ? `<${field.part.tag}#${key(field.part) ?? ""}>` : "#text",
+  ).replace(/\s+/g, "");
 
 const componentLayout = (html: string) => layoutOf(html, (part) => part.nodeId);
 const copyLayout = (html: string) => layoutOf(html, (part) => part.partKey);
 
-const classTokens = (raw: string | null | undefined) => unquote(raw).split(/\s+/).filter(Boolean);
+const classTokens = (raw: string | null | undefined) => unescapeAttribute(unquote(raw)).split(/\s+/).filter(Boolean);
 
 /** The component's classes, less those the copy dropped, plus those it added. */
 const mergeClasses = (base: string[], own: string[], next: string[]) => {
@@ -204,8 +284,6 @@ const mergeStyles = (base: Map<string, string>, own: Map<string, string>, next: 
   return [...merged.values()].join("; ");
 };
 
-const quote = (value: string) => `"${escapeAttribute(value)}"`;
-
 /** One part's attributes: the copy's where it differs from what it was rendered from, else the component's. */
 const mergeAttributes = (base: Attributes, own: Attributes, next: Attributes) => {
   const merged: Attributes = new Map();
@@ -216,7 +294,7 @@ const mergeAttributes = (base: Attributes, own: Attributes, next: Attributes) =>
       if (next.has(name)) merged.set(name, next.get(name) ?? null);
     } else if (own.has(name) && next.has(name) && !same(base, next, name) && name === "class") {
       const classes = [base, own, next].map((side) => classTokens(side.get(name)));
-      merged.set(name, `"${mergeClasses(classes[0], classes[1], classes[2])}"`);
+      merged.set(name, quote(mergeClasses(classes[0], classes[1], classes[2])));
     } else if (own.has(name) && next.has(name) && !same(base, next, name) && name === "style") {
       const styles = [base, own, next].map((side) => styleValues(side.get(name)));
       merged.set(name, quote(mergeStyles(styles[0], styles[1], styles[2])));
@@ -241,55 +319,99 @@ export const renderCopy = (
   { rootId = null, keepIds = false, merge }: {
     rootId?: string | null;
     keepIds?: boolean;
-    /** The copy being updated and the component HTML it was rendered from. */
+    /**
+     * The markup being replaced and the component HTML it was rendered from,
+     * for what to keep. It is a copy, or the element the component was made from.
+     */
     merge?: { copy: string; base: string };
   } = {},
 ) => {
-  const ownParts = merge ? byKey(parseParts(merge.copy), (part) => part.partKey) : null;
-  const baseParts = merge ? byKey(parseParts(merge.base), (part) => part.nodeId) : null;
+  const own = merge && byKey(partsOf(parseFields(merge.copy)), (part) => part.partKey ?? part.nodeId);
+  const base = merge && byKey(partsOf(parseFields(merge.base)), (part) => part.nodeId);
 
-  return renderParts(component.html, parseParts(component.html), (part, index) => {
+  return renderFields(component.html, parseFields(component.html), (field) => {
+    const { part } = field;
     const key = part.nodeId;
-    const own = ownParts?.get(key);
-    const base = baseParts?.get(key);
-    const derivedId = keepIds
-      ? key
-      : index === 0
-        ? rootId
-        : rootId && hashString(`${rootId}:${key}`).toString(36);
-    const text = own && base && part.text !== null && own.text !== null && own.text !== base.text ? own.text : part.text;
-    return (
-      openTag(
-        part,
-        [
-          [NODE_ID_ATTRIBUTE, own?.nodeId ?? derivedId],
-          [COMPONENT_ATTRIBUTE, index === 0 ? `${component.id}:${component.version}` : null],
-          [PART_ATTRIBUTE, key],
-        ],
-        own && base ? mergeAttributes(base.attributes, own.attributes, part.attributes) : part.attributes,
-      ) + (text ?? "")
+    const ownPart = own?.get(key);
+    const basePart = base?.get(key);
+    if (field.kind === "text") {
+      // By place in the element, so a changed label survives when the
+      // component puts an icon beside it.
+      const ownText = ownPart?.texts[field.index];
+      const isChanged = ownText !== undefined && ownText !== basePart?.texts[field.index];
+      return basePart && isChanged ? ownText : component.html.slice(field.start, field.end);
+    }
+    const isRoot = field.start === 0;
+    const derivedId = keepIds ? key : isRoot ? rootId : rootId && hashString(`${rootId}:${key}`).toString(36);
+    return openTag(
+      part,
+      [
+        [NODE_ID_ATTRIBUTE, ownPart?.nodeId ?? derivedId],
+        [COMPONENT_ATTRIBUTE, isRoot ? `${component.id}:${component.version}` : null],
+        [PART_ATTRIBUTE, key],
+      ],
+      ownPart && basePart ? mergeAttributes(basePart.attributes, ownPart.attributes, part.attributes) : part.attributes,
     );
   });
 };
 
-const elementEnd = (html: string, tag: Tag) => {
-  const tags = scanTags(html.slice(tag.start));
-  const first = tags.next().value;
-  const close = first ? findElementClose(first, tags) : null;
-  return close ? tag.start + close.end : null;
+/** The element a component was just made from, as its first copy: same ids, and still marked as current. */
+export const renderFirstCopy = (component: Omit<ComponentSource, "history" | "name">, element: string) =>
+  renderCopy(component, { keepIds: true, merge: { copy: element, base: component.html } });
+
+interface LinkedElement {
+  tag: Tag;
+  value: string;
+  start: number;
+  end: number;
+  /** Where its content ends and its closing tag starts. */
+  closeStart: number;
+}
+
+/** Every closed element with a component attribute, in document order. One pass, however they nest. */
+const findLinkedElements = (html: string): LinkedElement[] => {
+  if (!html.includes(COMPONENT_ATTRIBUTE)) return [];
+  const found: LinkedElement[] = [];
+  // An element ends at the closing tag that balances its own tag name.
+  const openByName = new Map<string, Array<LinkedElement | null>>();
+  for (const tag of scanTags(html)) {
+    const open = openByName.get(tag.name) ?? [];
+    openByName.set(tag.name, open);
+    if (tag.isClosing) {
+      const element = open.pop();
+      if (element) Object.assign(element, { closeStart: tag.start, end: tag.end });
+      continue;
+    }
+    const raw =
+      SKIPPED_TAGS.has(tag.name) || !tag.attributes.includes(COMPONENT_ATTRIBUTE)
+        ? undefined
+        : parseAttributes(tag.attributes).attributes.get(COMPONENT_ATTRIBUTE);
+    const element =
+      raw === undefined
+        ? null
+        : { tag, value: unescapeAttribute(unquote(raw)).trim(), start: tag.start, end: 0, closeStart: 0 };
+    if (element) found.push(element);
+    if (isSelfClosing(tag)) {
+      if (element) Object.assign(element, { closeStart: tag.end, end: tag.end });
+    } else {
+      open.push(element);
+    }
+  }
+  return found.filter((element) => element.end > 0);
 };
 
 /**
  * Renders every placeholder and out of date copy in a page. A placeholder is
- * any element whose `data-wirely-component` is a component's name. Its content
- * is ignored. Running it again on its own output changes nothing.
+ * an empty element whose `data-wirely-component` is a component's name. One with
+ * content is left alone, since an unclosed tag would take in the page after it.
+ * Running this again on its own output changes nothing.
  *
  * A copy of a component that is not in `components` is left alone, so a failed
  * read cannot unlink a project's copies, and one that would push the page past
  * `maxChars` stays as it is.
  */
 export const syncComponents = (html: string, components: ComponentSource[], maxChars = Infinity) => {
-  if (components.length === 0 || !html.includes(COMPONENT_ATTRIBUTE)) return html;
+  if (components.length === 0) return html;
   const byId = new Map(components.map((component) => [component.id.toLowerCase(), component]));
   const byName = new Map(components.map((component) => [component.name.toLowerCase(), component]));
 
@@ -305,41 +427,40 @@ export const syncComponents = (html: string, components: ComponentSource[], maxC
   };
 
   let skipUntil = 0;
-  for (const tag of scanTags(html)) {
-    if (tag.isClosing || tag.start < skipUntil || !tag.attributes.includes(COMPONENT_ATTRIBUTE)) continue;
-    const value = readAttribute(tag, COMPONENT_ATTRIBUTE);
-    if (value === null || SKIPPED_TAGS.has(tag.name)) continue;
-    const end = elementEnd(html, tag);
-    if (end === null) continue;
+  const elements = findLinkedElements(html);
+  for (const [index, { tag, value, start, end, closeStart }] of elements.entries()) {
+    if (start < skipUntil) continue;
     const rootId = readNodeId(tag.attributes);
 
     const stamp = readStamp(value);
     if (!stamp) {
-      const component = byName.get(value.trim().toLowerCase());
-      if (!component) continue;
+      const component = byName.get(value.toLowerCase());
+      if (!component || html.slice(tag.end, closeStart).trim()) continue;
       skipUntil = end;
-      replace(tag.start, end, renderCopy(component, { rootId }));
+      replace(start, end, renderCopy(component, { rootId }));
       continue;
     }
 
     const component = byId.get(stamp.componentId);
     if (!component) continue;
-    const copy = html.slice(tag.start, end);
+    const copy = html.slice(start, end);
     const isCurrent = stamp.version >= component.version;
     // A version too old to be kept merges against the current one, which reads
     // every difference as the copy's own. Reset clears those.
     const base = isCurrent
       ? component.html
       : (component.history.find((entry) => entry.version === stamp.version)?.html ?? component.html);
-    if (copyLayout(copy) !== componentLayout(base)) {
-      const attribute = tag.attributes.match(new RegExp(`\\s${COMPONENT_ATTRIBUTE}\\s*=\\s*("[^"]*"|'[^']*'|[^\\s>]+)`, "i"));
-      if (!attribute) continue;
-      const start = tag.start + 1 + tag.name.length + (attribute.index ?? 0);
-      replace(start, start + attribute[0].length, "");
+    // Components are never nested, so a copy that holds another was edited.
+    const holdsAnother = (elements[index + 1]?.start ?? Infinity) < end;
+    if (holdsAnother || copyLayout(copy) !== componentLayout(base)) {
+      const attribute = parseAttributes(tag.attributes).spans.get(COMPONENT_ATTRIBUTE);
+      const offset = start + 1 + tag.name.length;
+      // With the space before it.
+      if (attribute) replace(offset + attribute.start - 1, offset + attribute.end, "");
       continue;
     }
     skipUntil = end;
-    if (!isCurrent) replace(tag.start, end, renderCopy(component, { rootId, merge: { copy, base } }));
+    if (!isCurrent) replace(start, end, renderCopy(component, { rootId, merge: { copy, base } }));
   }
   pieces.push(html.slice(last));
   return pieces.join("");
@@ -353,35 +474,23 @@ export interface PageCopy {
 }
 
 /** Every linked copy in a page, in document order. */
-export const listCopies = (html: string): PageCopy[] => {
-  if (!html.includes(COMPONENT_ATTRIBUTE)) return [];
-  const copies: PageCopy[] = [];
-  for (const tag of scanTags(html)) {
-    if (tag.isClosing || !tag.attributes.includes(COMPONENT_ATTRIBUTE)) continue;
-    const stamp = readStamp(readAttribute(tag, COMPONENT_ATTRIBUTE) ?? "");
-    const end = stamp && elementEnd(html, tag);
-    if (stamp && end) copies.push({ ...stamp, rootId: readNodeId(tag.attributes), html: html.slice(tag.start, end) });
-  }
-  return copies;
-};
+export const listCopies = (html: string): PageCopy[] =>
+  findLinkedElements(html).flatMap(({ tag, value, start, end }) => {
+    const stamp = readStamp(value);
+    return stamp ? [{ ...stamp, rootId: readNodeId(tag.attributes), html: html.slice(start, end) }] : [];
+  });
 
 /** The copy that holds an element, and which part of it the element is. */
 export const findCopy = (html: string, nodeId: string) => {
   const copy = listCopies(html).findLast((candidate) => findNodeSpan(candidate.html, nodeId) !== null);
   if (!copy) return null;
-  const part = parseParts(copy.html).find((candidate) => candidate.nodeId === nodeId);
+  const part = partsOf(parseFields(copy.html)).find((candidate) => candidate.nodeId === nodeId);
   return { ...copy, partKey: part?.partKey ?? null };
 };
 
 /** The names of a page's placeholders still to render, repeats included. */
 const listPlaceholders = (html: string) =>
-  html.includes(COMPONENT_ATTRIBUTE)
-    ? [...scanTags(html)].flatMap((tag) => {
-        if (tag.isClosing || !tag.attributes.includes(COMPONENT_ATTRIBUTE)) return [];
-        const value = readAttribute(tag, COMPONENT_ATTRIBUTE)?.trim();
-        return value && !readStamp(value) ? [value] : [];
-      })
-    : [];
+  findLinkedElements(html).flatMap(({ value }) => (value && !readStamp(value) ? [value] : []));
 
 /** Component names and ids a page's HTML mentions, for loading only those. */
 export const readComponentReferences = (html: string) => ({
@@ -413,46 +522,29 @@ export const replaceNode = (html: string, nodeId: string, markup: string) => {
   return span ? html.slice(0, span.start) + markup + html.slice(span.end) : null;
 };
 
-// Which copy is current is about the page the copy is on, never the component.
-const COPY_ONLY_ATTRIBUTES = new Set(["aria-current"]);
-
 /** The component with one element's text and attributes taken from a copy. Null when either lacks the element. */
 export const pushPart = (component: string, copy: string, partKey: string) => {
-  const own = parseParts(copy).find((part) => part.partKey === partKey);
-  const parts = parseParts(component);
-  if (!own || !parts.some((part) => part.nodeId === partKey)) return null;
-  return renderParts(component, parts, (part) => {
-    if (part.nodeId !== partKey) return component.slice(part.start, part.openEnd) + (part.text ?? "");
-    const attributes = new Map([...own.attributes].filter(([name]) => !COPY_ONLY_ATTRIBUTES.has(name)));
-    return (
-      openTag(part, [[NODE_ID_ATTRIBUTE, partKey]], attributes) +
-      (part.text !== null && own.text !== null ? own.text : (part.text ?? ""))
-    );
-  });
-};
-
-/** Pairs of indexes in a longest common subsequence of `a` and `b`. */
-const commonSubsequence = (a: string[], b: string[]) => {
-  const lengths = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    for (let j = b.length - 1; j >= 0; j -= 1) {
-      lengths[i][j] = a[i] === b[j] ? lengths[i + 1][j + 1] + 1 : Math.max(lengths[i + 1][j], lengths[i][j + 1]);
+  const own = partsOf(parseFields(copy)).find((part) => part.partKey === partKey);
+  const fields = parseFields(component);
+  if (!own || !partsOf(fields).some((part) => part.nodeId === partKey)) return null;
+  return renderFields(component, fields, (field) => {
+    const source = component.slice(field.start, field.end);
+    if (field.part.nodeId !== partKey) return source;
+    if (field.kind === "text") {
+      const text = own.texts[field.index];
+      return text === undefined || text === field.part.texts[field.index] ? source : text;
     }
-  }
-  const pairs: Array<[number, number]> = [];
-  for (let i = 0, j = 0; i < a.length && j < b.length; ) {
-    if (a[i] === b[j]) pairs.push([i++, j++]);
-    else if (lengths[i + 1][j] >= lengths[i][j + 1]) i += 1;
-    else j += 1;
-  }
-  return pairs;
+    const attributes = new Map([...own.attributes].filter(([name]) => !COPY_ONLY_ATTRIBUTES.has(name)));
+    return openTag(field.part, [[NODE_ID_ATTRIBUTE, partKey]], attributes);
+  });
 };
 
 /**
  * A key per part of `next`. An agent that rewrites a component often drops its
- * ids, and new keys would lose what every copy changed, so parts without one
- * take the key of the part they line up with in `previous`: by place when the
- * tags are the same, else by tag, text, and link.
+ * ids, and new keys would lose what every copy changed, so a part without one
+ * takes the key of the part of `previous` it is. What an element says and links
+ * to decides before where it is, or a reordered nav would hand one link's
+ * changes to another.
  */
 const carryKeys = (next: Part[], previous: Part[]) => {
   const seen = new Set<string>();
@@ -462,22 +554,50 @@ const carryKeys = (next: Part[], previous: Part[]) => {
     seen.add(key);
     return key;
   });
-  const freeNext = next.flatMap((part, index) => (keys[index] ? [] : [{ part, index }]));
-  const freePrevious = previous.filter((part) => part.nodeId && !seen.has(part.nodeId));
-  const signature = (part: Part) => [part.tag, part.text?.trim() ?? "", unquote(part.attributes.get("href"))].join("|");
-  const sameTags =
-    freeNext.length === freePrevious.length && freeNext.every(({ part }, index) => part.tag === freePrevious[index].tag);
-  const pairs = sameTags
-    ? freeNext.map((_, index): [number, number] => [index, index])
-    : commonSubsequence(
-        freeNext.map(({ part }) => signature(part)),
-        freePrevious.map(signature),
-      );
-  for (const [nextIndex, previousIndex] of pairs) {
-    keys[freeNext[nextIndex].index] = freePrevious[previousIndex].nodeId;
+  const indexOf = new Map([...next, ...previous].map((part) => [part, 0]));
+  next.forEach((part, index) => indexOf.set(part, index));
+  previous.forEach((part, index) => indexOf.set(part, index));
+  const href = (part: Part) => unquote(part.attributes.get("href")).replace(/^#$/, "");
+  const sameLength = next.length === previous.length;
+  const signatures: Array<(part: Part) => string | null> = [
+    (part) => `${part.label}|${href(part)}`,
+    (part) => part.label || null,
+    (part) => href(part) || null,
+    (part) => (sameLength ? String(indexOf.get(part)) : null),
+  ];
+  for (const signature of signatures) {
+    const free = new Map<string, string[]>();
+    for (const part of previous) {
+      const value = signature(part);
+      if (!part.nodeId || seen.has(part.nodeId) || value === null) continue;
+      const name = `${part.tag}|${value}`;
+      free.set(name, [...(free.get(name) ?? []), part.nodeId]);
+    }
+    next.forEach((part, index) => {
+      const value = keys[index] === null ? signature(part) : null;
+      const key = value === null ? undefined : free.get(`${part.tag}|${value}`)?.shift();
+      if (!key) return;
+      keys[index] = key;
+      seen.add(key);
+    });
   }
   return keys;
 };
+
+/** Whether the element that opens `source` closes at its very end. */
+const isOneElement = (source: string, name: string) => {
+  let depth = 0;
+  for (const tag of scanTags(source)) {
+    if (tag.name !== name || (!tag.isClosing && isSelfClosing(tag))) continue;
+    depth += tag.isClosing ? -1 : 1;
+    if (depth === 0) return tag.end === source.length;
+  }
+  return false;
+};
+
+/** An element's markup without part keys a detached copy left in it, so its own ids name its elements. */
+export const dropPartKeys = (html: string) =>
+  html.replace(new RegExp(`\\s${PART_ATTRIBUTE}="[^"]*"`, "g"), "");
 
 export type PrepareComponentResult =
   | { ok: true; html: string; removedParts: number }
@@ -489,9 +609,6 @@ export type PrepareComponentResult =
  */
 export const prepareComponent = (html: string, previous?: string): PrepareComponentResult => {
   const source = sanitizeFragment(html).trim();
-  if (source.length > MAX_COMPONENT_CHARS) {
-    return { ok: false, error: `A component can be at most ${MAX_COMPONENT_CHARS} characters.` };
-  }
   if (/<(?:!doctype|html|head|body)\b/i.test(source)) {
     return { ok: false, error: "Send the component's one element, not a whole page." };
   }
@@ -499,12 +616,27 @@ export const prepareComponent = (html: string, previous?: string): PrepareCompon
   if (!root || root.start !== 0 || root.isClosing || SKIPPED_TAGS.has(root.name) || isSelfClosing(root)) {
     return { ok: false, error: "A component must be one element, such as <nav>...</nav>, with any <style> inside it." };
   }
-  if (elementEnd(source, root) !== source.length) {
+  if (!isOneElement(source, root.name)) {
     return { ok: false, error: "A component must be one closed element. Wrap the content in a single <div>." };
   }
 
-  const parts = parseParts(source);
-  const previousParts = previous ? parseParts(previous) : [];
+  if (listPlaceholders(source).length > 0) {
+    return { ok: false, error: "A component cannot hold another component. Write that part's markup out instead." };
+  }
+
+  const fields = parseFields(source);
+  const parts = partsOf(fields);
+  for (const part of parts) for (const name of COPY_ONLY_ATTRIBUTES) part.attributes.delete(name);
+  const render = (links: (part: Part) => Array<[string, string | null]>) =>
+    renderFields(source, fields, (field) =>
+      field.kind === "tag" ? openTag(field.part, links(field.part), field.part.attributes) : source.slice(field.start, field.end),
+    );
+  // Measured without ids, so a component that was saved can be sent back.
+  if (render(() => []).length > MAX_COMPONENT_CHARS) {
+    return { ok: false, error: `A component can be at most ${MAX_COMPONENT_CHARS} characters.` };
+  }
+
+  const previousParts = previous ? partsOf(parseFields(previous)) : [];
   const keys = carryKeys(parts, previousParts);
   // The root is the root in every version, whatever its tag or key.
   const rootKey = previousParts[0]?.nodeId;
@@ -513,10 +645,9 @@ export const prepareComponent = (html: string, previous?: string): PrepareCompon
     if (taken !== -1) keys[taken] = null;
     keys[0] = rootKey;
   }
-  const prepared = stampNodeIds(
-    renderParts(source, parts, (part, index) => openTag(part, [[NODE_ID_ATTRIBUTE, keys[index]]], part.attributes) + (part.text ?? "")),
-  );
-  const kept = new Set(parseParts(prepared).map((part) => part.nodeId));
+  const keyOf = new Map(parts.map((part, index) => [part, keys[index]]));
+  const prepared = stampNodeIds(render((part) => [[NODE_ID_ATTRIBUTE, keyOf.get(part) ?? null]]));
+  const kept = new Set(partsOf(parseFields(prepared)).map((part) => part.nodeId));
   return {
     ok: true,
     html: prepared,
@@ -539,8 +670,8 @@ export const describeComponentWrite = (sentHtml: string, storedHtml: string) => 
   const unfilled = listPlaceholders(storedHtml);
   if (unfilled.length > 0) {
     lines.push(
-      `Not filled in: ${[...new Set(unfilled)].map((name) => `"${name}"`).join(", ")}. No component has that name, ` +
-        "or the page would be too large. Call list_components for the names.",
+      `Not filled in: ${[...new Set(unfilled)].map((name) => `"${name}"`).join(", ")}. A placeholder must be ` +
+        "empty, closed, and name a component from list_components, and the filled page must fit the size limit.",
     );
   }
   const filled = listPlaceholders(sentHtml).length - unfilled.length;

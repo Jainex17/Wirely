@@ -127,6 +127,12 @@ describe("node lookups and edits", () => {
     const withBg = setNodeColor(html, image, "bg", "#ffffff") ?? "";
     expect(getNodeHtml(withBg, image)).toBe(`<img data-wirely-id="${image}" src="x.png" class="bg-[#ffffff]">`);
     expect(setNodeColor(html, heading, "text", "red; x")).toBeNull();
+
+    // An inline color would win over a class, so it is the one that changes.
+    const inline = '<p data-wirely-id="p1" style="color: rgb(1, 2, 3); gap: 8px">A</p>';
+    expect(setNodeColor(inline, "p1", "text", "#FF0000")).toBe(
+      '<p data-wirely-id="p1" style="color: #ff0000; gap: 8px">A</p>',
+    );
   });
 });
 

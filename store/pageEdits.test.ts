@@ -219,6 +219,8 @@ describe("linked components", () => {
       return Response.json({
         component: { ...nav, version: 2 },
         pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }],
+        pageCount: 1,
+        stale: [],
       });
     }) as typeof fetch;
     await applyPartToAllCopies("project");
@@ -228,12 +230,29 @@ describe("linked components", () => {
     expect(useEditorStore.getState().pendingSaveCount).toBe(0);
   });
 
+  it("applies the element that was picked, even when another is picked before its save lands", async () => {
+    open(copy("Start"), "a1");
+    const sent: unknown[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ component: nav, pages: [], pageCount: 0, stale: [] });
+    }) as typeof fetch;
+    useEditorStore.getState().beginSaving();
+    const applied = applyPartToAllCopies("project");
+    useEditorStore.setState({
+      selectedNode: { pageId: "page-2", nodeId: "p2", tag: "p", color: null, background: null },
+    });
+    useEditorStore.getState().endSaving();
+    await applied;
+    expect(sent).toEqual([{ copyHtml: copy("Start"), partKey: "bb" }]);
+  });
+
   it("leaves the updated pages to the poll when a save started meanwhile", async () => {
     open(copy("Start"), "a1");
     globalThis.fetch = (async () => {
       useEditorStore.getState().beginSaving();
       useEditorStore.getState().endSaving();
-      return Response.json({ component: nav, pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }] });
+      return Response.json({ component: nav, pages: [{ id: "page-2", htmlContent: "<p>updated</p>" }], pageCount: 1, stale: [] });
     }) as unknown as typeof fetch;
     await applyPartToAllCopies("project");
     expect(htmlOf("page-2")).toBe('<p data-wirely-id="p2">Two</p>');

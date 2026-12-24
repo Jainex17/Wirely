@@ -1,97 +1,38 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, Component, Trash2 } from "lucide-react";
 import { toast } from "@/components/ui/sonner";
-import { listCopies, type ProjectComponent } from "@/lib/components";
-import { logger } from "@/lib/logger";
+import type { ComponentsStatus } from "@/hooks/useProjectComponents";
+import type { ProjectComponent } from "@/lib/components";
 import { cn } from "@/lib/utils";
 import { insertComponent } from "@/store/pageEdits";
 import { useEditorStore } from "@/store/useEditorStore";
-
-// Module state, so collapsing the panel keeps the list and another project drops it.
-let loadedProjectId: string | null = null;
 
 /**
  * The project's linked components, as a folder in the pages panel. The user
  * makes one from a picked element or asks their agent to. Clicking one inserts
  * a copy.
  */
-export default function ComponentsFolder({ projectId }: { projectId: string }) {
+export default function ComponentsFolder({
+  projectId,
+  status,
+  copyCounts,
+}: {
+  projectId: string;
+  status: ComponentsStatus;
+  copyCounts: ReadonlyMap<string, number>;
+}) {
   const components = useEditorStore((state) => state.components);
-  const pages = useEditorStore((state) => state.pages);
-  const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">("loading");
   const [isOpen, setIsOpen] = useState(true);
-  // Only the newest load's answer is used.
-  const listVersionRef = useRef(0);
-  const loadRef = useRef(() => {});
-  /** References that already had their load, so one that stays unknown is not asked for again. */
-  const askedRef = useRef(new Set<string>());
-
-  useEffect(() => {
-    if (loadedProjectId !== projectId) {
-      loadedProjectId = projectId;
-      useEditorStore.getState().setComponents([]);
-    }
-    let cancelled = false;
-    const load = () => {
-      if (document.visibilityState === "hidden") return;
-      const version = ++listVersionRef.current;
-      const before = useEditorStore.getState().components;
-      void fetch(`/api/projects/${projectId}/components`, { cache: "no-store" })
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`status ${response.status}`);
-          const payload = (await response.json()) as { components: ProjectComponent[]; unavailable?: boolean };
-          if (cancelled || version !== listVersionRef.current) return;
-          const state = useEditorStore.getState();
-          // A component was made, changed, or deleted while this was out, so ask again.
-          if (state.components !== before) return load();
-          state.setComponents(payload.components);
-          setStatus(payload.unavailable ? "unavailable" : "ready");
-        })
-        .catch((error: unknown) => {
-          logger.error("components_list_failed", { projectId, error });
-          if (!cancelled) setStatus((current) => (current === "loading" ? "failed" : current));
-        });
-    };
-    loadRef.current = load;
-    load();
-    window.addEventListener("focus", load);
-    document.addEventListener("visibilitychange", load);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", load);
-      document.removeEventListener("visibilitychange", load);
-    };
-  }, [projectId]);
-
-  const copies = useMemo(() => pages.flatMap((page) => listCopies(page.iframeHtml ?? "")), [pages]);
-  const copyCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const copy of copies) counts.set(copy.componentId, (counts.get(copy.componentId) ?? 0) + 1);
-    return counts;
-  }, [copies]);
-
-  // Agents create and change components while the editor is open, and a page
-  // that mentions one the list does not have is the sign.
-  useEffect(() => {
-    if (status !== "ready") return;
-    const versions = new Map(components.map((component) => [component.id.toLowerCase(), component.version]));
-    const unknown = copies
-      .filter((copy) => copy.version > (versions.get(copy.componentId) ?? 0))
-      .map((copy) => `${copy.componentId}:${copy.version}`)
-      .filter((reference) => !askedRef.current.has(reference));
-    if (unknown.length === 0) return;
-    for (const reference of unknown) askedRef.current.add(reference);
-    loadRef.current();
-  }, [components, copies, status]);
 
   const remove = async (component: ProjectComponent) => {
     if (!window.confirm(`Delete ${component.name}? Its copies stay on frames as plain elements.`)) return;
     const response = await fetch(`/api/projects/${projectId}/components/${component.id}`, {
       method: "DELETE",
     }).catch(() => null);
-    if (!response?.ok) {
+    // Gone already, deleted by an agent, is what the user asked for.
+    if (!response?.ok && response?.status !== 404) {
       toast.error("Could not delete the component. Try again.");
       return;
     }

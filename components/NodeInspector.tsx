@@ -60,6 +60,7 @@ import {
   detachSelectedCopy,
   resetCopy,
 } from "@/store/pageEdits";
+import { copiesOnPages } from "@/store/pageCopies";
 import { type SelectedNode, useEditorStore } from "@/store/useEditorStore";
 
 // Commits a color or style once the control has been still this long, so
@@ -420,10 +421,8 @@ function ComponentSection({
   const component = copy && components.find((candidate) => candidate.id.toLowerCase() === copy.componentId);
   const copyCount = useMemo(
     () =>
-      pages
-        .flatMap((page) => listCopies(page.iframeHtml ?? ""))
-        .filter((candidate) => candidate.componentId === copy?.componentId).length,
-    [pages, copy?.componentId],
+      copy ? copiesOnPages(pages).filter((candidate) => candidate.componentId === copy.componentId).length : 0,
+    [pages, copy],
   );
   // A copy behind its component would push old values back, so it cannot apply.
   const canApply = useMemo(() => {

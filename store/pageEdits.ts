@@ -13,6 +13,7 @@ import {
   listCopies,
   type ProjectComponent,
   renderCopy,
+  renderFirstCopy,
   replaceNode,
 } from "@/lib/components";
 import { htmlHistory } from "@/lib/htmlHistory";
@@ -505,24 +506,26 @@ export const createComponent = async (projectId: string, name: string) => {
   const { components, setComponents } = useEditorStore.getState();
   setComponents([...components.filter((candidate) => candidate.id !== component.id), component]);
 
-  commitPageEdit(
+  const next = commitPageEdit(
     projectId,
     pageId,
     // An element edited while the request ran is left as the user has it now.
     (current) =>
       getNodeHtml(current, nodeId) === original
-        ? replaceNode(current, nodeId, renderCopy(component, { keepIds: true }))
+        ? replaceNode(current, nodeId, renderFirstCopy(component, markup))
         : null,
     { invalidMessage: "The component was saved, but the element changed on the frame, so it is not linked." },
   );
+  if (next !== null && /\sclass\s*=/i.test(original ?? "")) {
+    toast.info(`"${component.name}" keeps the look you see. Hover and screen size styles from this frame's CSS are not in it. Cmd+Z brings the element back.`);
+  }
   return true;
 };
 
-/** The picked element's copy of a known component, or null. */
-const pickedCopy = () => {
-  const { selectedNode } = useEditorStore.getState();
-  if (!selectedNode) return null;
-  const { pageId, nodeId } = selectedNode;
+/** The copy of a known component that holds the element, or null. The picked element by default. */
+const pickedCopy = (element: { pageId: string; nodeId: string } | null = useEditorStore.getState().selectedNode) => {
+  if (!element) return null;
+  const { pageId, nodeId } = element;
   const html = pageHtml(pageId);
   const copy = html === null ? null : findCopy(stampNodeIds(html), nodeId);
   const component = copy && findComponent(copy.componentId);
@@ -543,34 +546,35 @@ const savesSettled = () =>
     });
   });
 
-/** Takes the picked element's text and attributes into the component, and so into every copy. */
-export const applyPartToAllCopies = async (projectId: string) => {
-  if (!pickedCopy()?.copy.partKey) return;
-  // The server has to see the edits already made, or the pages it answers with would lack them.
-  await savesSettled();
-  const picked = pickedCopy();
-  if (!picked?.copy.partKey) return;
+interface ComponentChangeAnswer {
+  component: ProjectComponent;
+  pages: Array<{ id: string; htmlContent: string }>;
+  pageCount: number;
+  stale: string[];
+}
 
+/** Sends a change to a component and shows the pages it reached. Null when it failed, which the user is told. */
+const changeComponent = async (projectId: string, componentId: string, change: Record<string, unknown>) => {
   const { beginSaving, endSaving } = useEditorStore.getState();
   beginSaving();
   const { savesStarted } = useEditorStore.getState();
-  let saved: { component: ProjectComponent; pages: Array<{ id: string; htmlContent: string }> };
+  let saved: ComponentChangeAnswer;
   try {
-    const response = await fetch(`/api/projects/${projectId}/components/${picked.component.id}`, {
+    const response = await fetch(`/api/projects/${projectId}/components/${componentId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ copyHtml: picked.copy.html, partKey: picked.copy.partKey }),
+      body: JSON.stringify(change),
     });
-    const payload = (await response.json().catch(() => null)) as (typeof saved & { error?: string }) | null;
+    const payload = (await response.json().catch(() => null)) as (ComponentChangeAnswer & { error?: string }) | null;
     if (!response.ok || !payload?.component) {
       toast.error(payload?.error ?? "Could not update the copies. Try again.");
-      return;
+      return null;
     }
     saved = payload;
   } catch (error) {
-    logger.error("component_update_failed", { projectId, componentId: picked.component.id, error });
+    logger.error("component_update_failed", { projectId, componentId, error });
     toast.error("Could not update the copies. Try again.");
-    return;
+    return null;
   } finally {
     endSaving();
   }
@@ -579,9 +583,36 @@ export const applyPartToAllCopies = async (projectId: string) => {
   state.setComponents(
     state.components.map((component) => (component.id === saved.component.id ? saved.component : component)),
   );
+  if (saved.stale.length > 0) toast.error(`Not updated: ${saved.stale.join(", ")}. The frame is too large or kept changing.`);
   // A save made since the request is newer than these pages. The poll brings them then.
-  if (state.pendingSaveCount > 0 || state.savesStarted !== savesStarted) return;
-  for (const page of saved.pages) state.setPageHtml(page.id, page.htmlContent);
+  if (state.pendingSaveCount === 0 && state.savesStarted === savesStarted) {
+    for (const page of saved.pages) state.setPageHtml(page.id, page.htmlContent);
+  }
+  return saved;
+};
+
+/** Takes the picked element's text and attributes into the component, and so into every copy. */
+export const applyPartToAllCopies = async (projectId: string) => {
+  const { selectedNode } = useEditorStore.getState();
+  if (!pickedCopy(selectedNode)?.copy.partKey) return;
+  // The server has to see the edits already made, or the pages it answers with
+  // would lack them. The user can pick something else meanwhile, so the element
+  // is read again by its id and not from the selection.
+  await savesSettled();
+  const picked = pickedCopy(selectedNode);
+  if (!picked?.copy.partKey) {
+    toast.error("This element changed on the frame. Pick it again.");
+    return;
+  }
+  const { component, copy } = picked;
+  const saved = await changeComponent(projectId, component.id, { copyHtml: copy.html, partKey: copy.partKey });
+  if (!saved || saved.pageCount === 0) return;
+  // Cmd+Z covers one browser's edits to a frame. This reached every frame, so it has its own way back.
+  const undo = { restoreVersion: saved.component.version - 1 };
+  toast.success(`Updated "${component.name}" on ${saved.pageCount} ${saved.pageCount === 1 ? "frame" : "frames"}.`, {
+    duration: 10_000,
+    action: { label: "Undo", onClick: () => void changeComponent(projectId, component.id, undo) },
+  });
 };
 
 /** Renders the picked copy again from its component, dropping what was changed in it. */

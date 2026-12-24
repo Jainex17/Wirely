@@ -402,8 +402,9 @@ const freezeDeclarations = (rendered: Element, isRoot: boolean) => {
 /**
  * The element `nodeId` from `html` as markup that renders the same on any
  * page, its own look written inline and its ids removed so the page it lands
- * on gives it new ones, unless `keepIds`. Component links go too: inline
- * styles would read as changes the user made to the copy. `rendered` is the
+ * on gives it new ones, unless `keepIds`. Component copies inside it stay as
+ * they are: they carry their own look, and inline styles would read as changes
+ * the user made to them. `rendered` is the
  * page as the canvas drew it, where each element is found by its id. Null when
  * the element is not on the page.
  */
@@ -418,13 +419,23 @@ export const freezeElement = (html: string, nodeId: string, rendered: ParentNode
   if (!root) return null;
 
   const elements = [root, ...Array.from(root.querySelectorAll(`[${NODE_ID_ATTRIBUTE}]`))];
+  root.removeAttribute(COMPONENT_ATTRIBUTE);
+  const isInCopy = (element: Element) => element.closest(`[${COMPONENT_ATTRIBUTE}]`) !== null;
   // Read every style before writing any, since a write could change a later read.
   const frozen = elements.map((element) => {
+    if (isInCopy(element)) return null;
     const id = element.getAttribute(NODE_ID_ATTRIBUTE);
     const match = id ? rendered.querySelector(`[${NODE_ID_ATTRIBUTE}="${CSS.escape(id)}"]`) : null;
-    return match
-      ? { element, declarations: freezeDeclarations(match, element === root), keepsClasses: drawsPseudoContent(match) }
-      : null;
+    if (!match) return null;
+    const declarations = freezeDeclarations(match, element === root);
+    // The canvas draws links without their href. With it back, the browser
+    // would underline them and turn them blue unless they say otherwise.
+    if (element.localName === "a" && element.hasAttribute("href")) {
+      const style = getComputedStyle(match);
+      declarations.color = style.color;
+      declarations["text-decoration-line"] = style.textDecorationLine;
+    }
+    return { element, declarations, keepsClasses: drawsPseudoContent(match) };
   });
   for (const entry of frozen) {
     if (!entry) continue;
@@ -433,8 +444,7 @@ export const freezeElement = (html: string, nodeId: string, rendered: ParentNode
   }
   for (const element of elements) {
     if (!keepIds) element.removeAttribute(NODE_ID_ATTRIBUTE);
-    element.removeAttribute(COMPONENT_ATTRIBUTE);
-    element.removeAttribute(PART_ATTRIBUTE);
+    if (!isInCopy(element)) element.removeAttribute(PART_ATTRIBUTE);
   }
   return root.outerHTML;
 };

@@ -97,7 +97,7 @@ export const isSelfClosing = (tag: Tag) =>
   VOID_TAGS.has(tag.name) || tag.attributes.trimEnd().endsWith("/");
 
 /** Where `tag`'s element closes. A void element closes where it opens. */
-export const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
+const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
   if (isSelfClosing(tag)) return { closeStart: tag.end, end: tag.end };
   let depth = 1;
   for (const next of tags) {
@@ -112,7 +112,7 @@ export const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
  * Walks the visible elements of <body>, calling `visit` with each opening tag.
  * Elements inside an opaque element such as <svg> are skipped.
  */
-export const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
+const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
   let inBody = !/<body\b/i.test(html);
   let opaque: { name: string; depth: number } | null = null;
   for (const tag of scanTags(html)) {
@@ -414,6 +414,15 @@ export const setNodeColor = (
   const span = findNodeSpan(html, nodeId);
   if (!span) return null;
 
+  // An inline color would win over the class, so it is changed where it is.
+  const inline = splitDeclarations(unescapeAttribute(getNodeAttribute(html, nodeId, "style") ?? ""));
+  const names = property === "text" ? ["color"] : ["background-color", "background"];
+  const at = inline.findLastIndex((declaration) => names.includes(declarationName(declaration)));
+  if (color !== null && at !== -1) {
+    inline[at] = `${declarationName(inline[at])}: ${color.toLowerCase()}`;
+    return setNodeAttribute(html, nodeId, "style", inline.join("; "));
+  }
+
   const openTag = html.slice(span.start, span.openEnd);
   const classMatch = /\sclass\s*=\s*("([^"]*)"|'([^']*)')/i.exec(openTag);
   if (!classMatch && color === null) return html;
@@ -450,7 +459,7 @@ export const setNodeAttribute = (html: string, nodeId: string, name: string, val
 
 // One attribute at a time, so a name inside another attribute's value, like
 // "hidden" in class="md:hidden", never matches.
-export const ATTRIBUTE_PATTERN = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
+const ATTRIBUTE_PATTERN = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
 
 /** Removes one attribute from the element's opening tag. Null when the element is gone. */
 export const removeNodeAttribute = (html: string, nodeId: string, name: string) => {
@@ -534,8 +543,8 @@ export type NodeStyleProperty = keyof typeof NODE_STYLE_PROPERTIES;
 
 export const unescapeAttribute = (value: string) =>
   value
-    .replace(/&quot;/g, '"')
-    .replace(/&#0*39;/g, "'")
+    .replace(/&(?:quot|#0*34|#x0*22);/gi, '"')
+    .replace(/&(?:apos|#0*39|#x0*27);/gi, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");

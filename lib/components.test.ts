@@ -9,7 +9,7 @@ import {
   listCopies,
   prepareComponent,
   pushPart,
-  renderCopy,
+  renderFirstCopy,
   syncComponents,
 } from "@/lib/components";
 import { setNodeColor, setNodeStyle, setNodeText, stampNodeIds } from "@/lib/pageNodes";
@@ -40,8 +40,8 @@ const must = <T>(value: T | null): T => {
 };
 
 describe("syncComponents", () => {
-  it("fills a placeholder by name, ignoring case and what is inside it", () => {
-    const html = syncComponents(page('<div data-wirely-component="NAV">old</div>'), [component()]);
+  it("fills an empty placeholder by name, ignoring case", () => {
+    const html = syncComponents(page('<div data-wirely-component="NAV"> </div>'), [component()]);
     expect(plain(html)).toBe(
       page('<nav class="nav"><a href="/">Home</a><a class="text-gray-500" href="/pricing">Pricing</a></nav>'),
     );
@@ -135,6 +135,44 @@ describe("syncComponents", () => {
     expect(listCopies(synced)[0].version).toBe(40);
   });
 
+  it("never drops what follows an unclosed placeholder", () => {
+    const html = page('<div><div data-wirely-component="Nav"><p>MY CONTENT</p></div>');
+    expect(syncComponents(html, [component()])).toBe(html);
+  });
+
+  it("keeps a changed label when the component puts an icon beside it, and later changes beside the icon", () => {
+    const html = filled();
+    const renamed = must(setNodeText(html, nodeFor(html, "home"), "Overview"));
+    const withIcon = NAV.replace(">Home<", '><i data-wirely-id="icon" class="bi"></i> Home<');
+    const synced = stampNodeIds(syncComponents(renamed, [next(withIcon)]));
+    expect(plain(synced)).toContain('<a href="/"><i class="bi"></i> Overview</a>');
+
+    const patched = synced.replace(" Overview<", " Start here<");
+    const third = component(withIcon.replace("Pricing", "Plans"), 3, [{ version: 2, html: withIcon }]);
+    expect(plain(syncComponents(patched, [third]))).toContain('<a href="/"><i class="bi"></i> Start here</a>');
+  });
+
+  it("keeps quotes in a merged class and style intact", () => {
+    const quoted = `<p data-wirely-id="r" class='a before:content-["x"]' style="font-family: &#x27;Inter&#x27;; gap: 1px">A</p>`;
+    const start = syncComponents(page('<p data-wirely-component="Nav"></p>'), [component(quoted)]);
+    const edited = start.replace("class='a ", "class='a mine ").replace("gap: 1px", "gap: 2px");
+    const changed = quoted.replace("class='a ", "class='b ").replace("Inter", "Geist");
+    expect(plain(syncComponents(edited, [component(changed, 2, [{ version: 1, html: quoted }])]))).toBe(
+      page(`<p class="b before:content-[&quot;x&quot;] mine" style="font-family: 'Geist'; gap: 2px">A</p>`),
+    );
+  });
+
+  it("takes linear time on markup made to be slow", () => {
+    const spaces = page(`<b data-wirely-component="z"${" ".repeat(400_000)}>x</b>`);
+    const nested = page(`<b data-wirely-component="${ID}:1">`.repeat(5_000) + "</b>".repeat(5_000));
+    const deep = page(`<b data-wirely-component="${ID}:1">${"<b>x</i>".repeat(50_000)}${"</b>".repeat(50_000)}</b>`);
+    const started = performance.now();
+    expect(listCopies(syncComponents(deep, [component()]))).toEqual([]);
+    expect(syncComponents(spaces, [component()])).toBe(spaces);
+    expect(listCopies(syncComponents(nested, [component()]))).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1_500);
+  });
+
   it("leaves a placeholder in place rather than pass the size limit", () => {
     const html = page('<div data-wirely-component="Nav"></div>');
     expect(syncComponents(html, [component()], html.length + 10)).toBe(html);
@@ -168,6 +206,30 @@ describe("prepareComponent", () => {
     expect(html).toContain('<a data-wirely-id="home" href="/">Home');
     expect(html).toContain('data-wirely-id="price" class="text-gray-500" href="/pricing">Pricing');
     expect(removedParts).toBe(0);
+  });
+
+  it("follows a link that moved, and does not hand its key to a new one", () => {
+    const link = (label: string) => `<a href="#">${label}</a>`;
+    const first = prepare(`<nav>${["Home", "Pricing", "Blog"].map(link).join("")}</nav>`).html;
+    const keyOf = (html: string, label: string) => new RegExp(`data-wirely-id="([^"]+)" href="#">${label}<`).exec(html)?.[1];
+    const reordered = prepare(`<nav>${["Pricing", "Home", "Blog"].map(link).join("")}</nav>`, first).html;
+    expect(["Home", "Pricing", "Blog"].map((label) => keyOf(reordered, label))).toEqual(
+      ["Home", "Pricing", "Blog"].map((label) => keyOf(first, label)),
+    );
+    const swapped = prepare(`<nav>${["Pricing", "Blog", "Docs"].map(link).join("")}</nav>`, first);
+    expect(keyOf(swapped.html, "Pricing")).toBe(keyOf(first, "Pricing"));
+    expect(keyOf(swapped.html, "Docs")).not.toBe(keyOf(first, "Home"));
+    expect(swapped.removedParts).toBe(1);
+  });
+
+  it("accepts a component it saved near the size limit", () => {
+    const big = prepare(`<nav>${'<a href="/x">Go</a>'.repeat(2_600)}</nav>`).html;
+    expect(big.length).toBeGreaterThan(50_000);
+    expect(prepare(big, big).html).toBe(big);
+  });
+
+  it("refuses a component inside a component", () => {
+    expect(prepareComponent('<nav><div data-wirely-component="Logo"></div></nav>').ok).toBe(false);
   });
 
   it("matches by place when only text changed, and counts what went away", () => {
@@ -211,8 +273,14 @@ describe("editing a copy", () => {
     expect(pushPart(NAV, listCopies(edited)[0].html, "gone")).toBeNull();
   });
 
-  it("renders the element a component was made from with its own ids", () => {
-    expect(renderCopy(component(), { keepIds: true })).toContain('data-wirely-id="home" data-wirely-part="home"');
+  it("leaves the current page out of a component and on the element it was made from", () => {
+    const element = NAV.replace('href="/pricing"', 'href="/pricing" aria-current="page"');
+    const prepared = prepareComponent(element);
+    if (!prepared.ok) throw new Error(prepared.error);
+    expect(prepared.html).not.toContain("aria-current");
+    expect(renderFirstCopy(component(prepared.html), element)).toContain(
+      '<a data-wirely-id="price" data-wirely-part="price" class="text-gray-500" href="/pricing" aria-current="page">',
+    );
   });
 });
 

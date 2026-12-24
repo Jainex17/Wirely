@@ -4,8 +4,9 @@ import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentSta
 import { getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
 import { readProjectTabRows, resolveNewPageTab, writePageTab } from "@/lib/db/queries/tabs";
-import { syncComponents } from "@/lib/components";
+import { COMPONENT_ATTRIBUTE, syncComponents } from "@/lib/components";
 import { applyDesignTokens, type DesignTokens } from "@/lib/designTokens";
+import { takeChangeBatch } from "@/lib/pageChanges";
 import { resolvePageTabs } from "@/lib/projectTabs";
 import {
   conversationMessages,
@@ -294,6 +295,7 @@ export const listProjectPageChangesForUser = async ({
         title: projectPages.title,
         htmlContent: projectPages.htmlContent,
         deviceType: projectPages.deviceType,
+        updatedAt: projectPages.updatedAt,
       })
       .from(projectPages)
       .where(and(eq(projectPages.projectId, projectId), gt(projectPages.updatedAt, since)))
@@ -304,9 +306,11 @@ export const listProjectPageChangesForUser = async ({
   if (!project) return null;
 
   const pageIds = idRows.map((row) => row.id);
+  const { batch, resumeFrom } = takeChangeBatch(changed);
   return {
     pageIds,
-    changed,
+    changed: batch,
+    resumeFrom,
     arrangement,
     ...resolvePageTabs({ projectId, ...tabRows, pageIds }),
   };
@@ -318,11 +322,30 @@ export const listProjectPageChangesForUser = async ({
  * HTML, so an editor saving a page it loaded before a component changed, or a
  * restored version, cannot bring the old component back.
  */
-export const finishPageHtml = async (projectId: string, html: string, tokens: DesignTokens | null) =>
-  applyDesignTokens(
-    syncComponents(html, await getReferencedComponents(projectId, html), PAGE_HTML_MAX_CHARS),
-    tokens,
-  );
+export const finishPageHtml = async (projectId: string, html: string, tokens?: DesignTokens | null) => {
+  const [components, currentTokens] = await Promise.all([
+    getReferencedComponents(projectId, html),
+    tokens === undefined ? getDesignTokens(projectId) : tokens,
+  ]);
+  return applyDesignTokens(syncComponents(html, components, PAGE_HTML_MAX_CHARS), currentTokens);
+};
+
+/**
+ * Finishes a page again right after it was written. A component changed between
+ * reading it and writing the page has already gone through the project's pages,
+ * so nothing else would bring this one up to date.
+ */
+const settlePage = async <Page extends { id: string; projectId: string; htmlContent: string }>(page: Page) => {
+  if (!page.htmlContent.includes(COMPONENT_ATTRIBUTE)) return page;
+  const html = await finishPageHtml(page.projectId, page.htmlContent);
+  if (html === page.htmlContent) return page;
+  const [settled] = await getDb()
+    .update(projectPages)
+    .set({ htmlContent: html, updatedAt: new Date() })
+    .where(and(eq(projectPages.id, page.id), eq(projectPages.htmlContent, page.htmlContent)))
+    .returning({ htmlContent: projectPages.htmlContent });
+  return settled ? { ...page, htmlContent: settled.htmlContent } : page;
+};
 
 const isForeignKeyViolation = (error: unknown) => {
   const candidate = error as { code?: string; cause?: { code?: string } } | null;
@@ -366,7 +389,7 @@ export const createProjectPageForUser = async ({
       projectId,
       title,
       sortOrder: (lastPage?.sortOrder ?? -1) + 1,
-      htmlContent: await finishPageHtml(projectId, htmlContent ?? "", await getDesignTokens(projectId)),
+      htmlContent: await finishPageHtml(projectId, htmlContent ?? ""),
       ...(deviceType ? { deviceType } : {}),
     })
     .returning();
@@ -382,7 +405,7 @@ export const createProjectPageForUser = async ({
     });
   }
   await touchProjectUpdatedAt(projectId);
-  return created;
+  return settlePage(created);
 };
 
 export const updateProjectPageForUser = async ({
@@ -412,7 +435,7 @@ export const updateProjectPageForUser = async ({
 
   const html =
     htmlContent !== undefined
-      ? await finishPageHtml(projectId, htmlContent, await getDesignTokens(projectId))
+      ? await finishPageHtml(projectId, htmlContent)
       : undefined;
   if (html !== undefined) {
     await snapshotPageBeforeWrite({ projectId, pageId, nextHtml: html, force: forceSnapshot });
@@ -439,7 +462,7 @@ export const updateProjectPageForUser = async ({
 
   if (!updated) return null;
   await touchProjectUpdatedAt(projectId);
-  return updated;
+  return html === undefined ? updated : settlePage(updated);
 };
 
 /**
@@ -505,7 +528,7 @@ export const updateProjectPagesHtmlForUser = async ({
 
   if (!updated) return failure;
   await touchProjectUpdatedAt(projectId);
-  return updated;
+  return Promise.all(updated.map(settlePage));
 };
 
 export const deleteProjectPageForUser = async ({

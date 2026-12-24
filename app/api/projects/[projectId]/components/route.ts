@@ -7,7 +7,7 @@ import { isMissingRelationError } from "@/lib/db/missingRelation";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
 import { isUuid } from "@/lib/projectComments";
-import { saveProjectComponent } from "@/lib/projectComponents";
+import { saveProjectComponent } from "@/lib/projectPages";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -65,7 +65,7 @@ export async function POST(request: Request, context: RouteContext) {
     if (!saved.ok) return NextResponse.json({ error: saved.error }, { status: 400 });
     const { id, name: savedName, html: savedHtml, version, codePath } = saved.component;
     return NextResponse.json(
-      { component: { id, name: savedName, html: savedHtml, version, codePath }, pages: saved.pages },
+      { component: { id, name: savedName, html: savedHtml, version, codePath } },
       { status: 201 },
     );
   } catch (error) {

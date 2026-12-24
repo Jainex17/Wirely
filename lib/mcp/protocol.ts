@@ -113,7 +113,8 @@ export const MCP_INSTRUCTIONS = [
     "u_fit: 2, u_scale: 1, u_rotation: 0, u_offsetX: 0, u_offsetY: 0, u_originX: 0.5, " +
     "u_originY: 0.5, u_worldWidth: 0, u_worldHeight: 0 }, undefined, 0, 0). Give the element " +
     "a CSS background too: get_page_png has no WebGL and shows only that.",
-  "For a multi-screen flow, call get_design_tokens first, and make each part that repeats across " +
+  "For a multi-screen flow, call get_design_tokens and list_components first. Use the components the " +
+    "project has, since set_component with a name it has changes that one on every page. Make each other part that repeats across " +
     "screens (nav, sidebar, footer, a card) a component with set_component before writing the pages. " +
     "Then put <div data-wirely-component=\"Nav\"></div> where it goes and Wirely fills it in, which " +
     "costs far fewer tokens than writing it again. Changing the component updates every copy.",
@@ -685,7 +686,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       "It is one element, and must look right on any page: use inline styles, or a <style> inside the element with " +
       "class names prefixed by the component's name. Use Tailwind classes only if every page loads " +
       "Tailwind. To change one, get its HTML from list_components and keep the data-wirely-id " +
-      "attributes, which tie each copy's own changes to the right element.",
+      "attributes, which tie each copy's own changes to the right element. aria-current is left out, since each page sets its own.",
     inputSchema: {
       type: "object",
       properties: {

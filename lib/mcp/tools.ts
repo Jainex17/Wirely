@@ -24,10 +24,11 @@ import {
 import { assetPath } from "@/lib/assetPaths";
 import {
   describeComponentWrite,
+  dropPartKeys,
   findCopy,
   listCopies,
   MAX_COMPONENT_CHARS,
-  renderCopy,
+  renderFirstCopy,
   replaceNode,
 } from "@/lib/components";
 import {
@@ -35,7 +36,7 @@ import {
   getProjectComponent,
   listProjectComponents,
 } from "@/lib/db/queries/components";
-import { saveProjectComponent } from "@/lib/projectComponents";
+import { saveProjectComponent, setDesignTokens } from "@/lib/projectPages";
 import { getAssetData, listProjectAssetsForUser } from "@/lib/db/queries/assets";
 import { createAssetUploadPath, inlineAssets } from "@/lib/projectAssets";
 import {
@@ -47,7 +48,6 @@ import {
   setAgentBaseline,
   updateCanvasArrangement,
   updateProjectMemory,
-  setDesignTokens,
 } from "@/lib/db/queries/agentState";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
 import {
@@ -1275,7 +1275,8 @@ const setComponent: ToolHandler = async (userId, args) => {
     .object({
       projectId: z.string().trim().min(1),
       name: z.string().trim().min(1),
-      html: z.string().min(1).max(MAX_COMPONENT_CHARS).optional(),
+      // Room for the ids list_components returns it with.
+      html: z.string().min(1).max(MAX_COMPONENT_CHARS * 4).optional(),
       pageId: z.string().trim().min(1).optional(),
       nodeId: z.string().trim().min(1).max(16).optional(),
       codePath: z.string().trim().max(300).optional(),
@@ -1298,6 +1299,7 @@ const setComponent: ToolHandler = async (userId, args) => {
   const owner = { projectId: project.id, userId };
 
   let html = parsed.data.html;
+  let element: string | null = null;
   if (pageId && nodeId) {
     const page = await getProjectPageForUser({ ...owner, pageId });
     if (!page) return fail("Page not found. Use list_pages for valid ids.");
@@ -1306,7 +1308,8 @@ const setComponent: ToolHandler = async (userId, args) => {
     if (findCopy(page.htmlContent, nodeId) || listCopies(nodeHtml).length > 0) {
       return fail("This element is a component copy, or is inside one or holds one. Components cannot be nested.");
     }
-    html = nodeHtml;
+    element = nodeHtml;
+    html = dropPartKeys(nodeHtml);
   }
 
   let saved: Awaited<ReturnType<typeof saveProjectComponent>>;
@@ -1328,11 +1331,11 @@ const setComponent: ToolHandler = async (userId, args) => {
   let isLinked = !(pageId && nodeId);
   for (let attempt = 0; pageId && nodeId && !isLinked && attempt < PATCH_ATTEMPTS; attempt += 1) {
     const page = await getProjectPageForUser({ ...owner, pageId });
-    if (!page || getNodeHtml(page.htmlContent, nodeId) !== html) break;
+    if (!page || getNodeHtml(page.htmlContent, nodeId) !== element) break;
     const updated = await updateProjectPageForUser({
       ...owner,
       pageId,
-      htmlContent: replaceNode(page.htmlContent, nodeId, renderCopy(component, { keepIds: true })) ?? undefined,
+      htmlContent: replaceNode(page.htmlContent, nodeId, renderFirstCopy(component, html ?? "")) ?? undefined,
       expectedHtmlContent: page.htmlContent,
     });
     if (!updated) continue;
@@ -1351,8 +1354,17 @@ const setComponent: ToolHandler = async (userId, args) => {
             "changed on them. Check the pages that use it.",
         ]
       : []),
-    ...(saved.pending.length > 0
-      ? [`Still being edited, so not updated yet: ${saved.pending.join(", ")}. Call set_component again with the same html.`]
+    ...(saved.stale.length > 0
+      ? [
+          `Not updated: ${saved.stale.join(", ")}. The page kept changing or would pass the size limit. ` +
+            "Call set_component again with the same html, or make the page smaller.",
+        ]
+      : []),
+    ...(element && /\sclass\s*=/i.test(element)
+      ? [
+          "It uses classes. If they come from this page's own <style>, copies on other pages will look unstyled: " +
+            "get its html with list_components and send it back with a <style> inside the element.",
+        ]
       : []),
     describeWrite(`<html><body>${html ?? ""}</body></html>`, `<html><body>${component.html}</body></html>`),
   ];
