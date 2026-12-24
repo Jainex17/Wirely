@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
+import { getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
 import { readProjectTabRows, resolveNewPageTab, writePageTab } from "@/lib/db/queries/tabs";
-import { applyDesignTokens } from "@/lib/designTokens";
+import { syncComponents } from "@/lib/components";
+import { applyDesignTokens, type DesignTokens } from "@/lib/designTokens";
 import { resolvePageTabs } from "@/lib/projectTabs";
 import {
   conversationMessages,
@@ -13,7 +15,7 @@ import {
   type ConversationRole,
   type ProjectStatus,
 } from "@/lib/db/schema";
-import type { PageDeviceType } from "@/lib/types";
+import { PAGE_HTML_MAX_CHARS, type PageDeviceType } from "@/lib/types";
 
 /**
  * Creates a project with its conversation and one empty HTML page. Its design
@@ -310,6 +312,18 @@ export const listProjectPageChangesForUser = async ({
   };
 };
 
+/**
+ * The HTML to store for a page: component copies brought up to date and the
+ * project's tokens applied. Every page write goes through it, whoever wrote the
+ * HTML, so an editor saving a page it loaded before a component changed, or a
+ * restored version, cannot bring the old component back.
+ */
+const finishPageHtml = async (projectId: string, html: string, tokens: DesignTokens | null) =>
+  applyDesignTokens(
+    syncComponents(html, await getReferencedComponents(projectId, html), PAGE_HTML_MAX_CHARS),
+    tokens,
+  );
+
 const isForeignKeyViolation = (error: unknown) => {
   const candidate = error as { code?: string; cause?: { code?: string } } | null;
   return candidate?.code === "23503" || candidate?.cause?.code === "23503";
@@ -352,7 +366,7 @@ export const createProjectPageForUser = async ({
       projectId,
       title,
       sortOrder: (lastPage?.sortOrder ?? -1) + 1,
-      htmlContent: applyDesignTokens(htmlContent ?? "", await getDesignTokens(projectId)),
+      htmlContent: await finishPageHtml(projectId, htmlContent ?? "", await getDesignTokens(projectId)),
       ...(deviceType ? { deviceType } : {}),
     })
     .returning();
@@ -396,10 +410,9 @@ export const updateProjectPageForUser = async ({
   const project = await getProjectForUser(projectId, userId);
   if (!project) return null;
 
-  // Every write carries the project's current tokens, whoever wrote the HTML.
   const html =
     htmlContent !== undefined
-      ? applyDesignTokens(htmlContent, await getDesignTokens(projectId))
+      ? await finishPageHtml(projectId, htmlContent, await getDesignTokens(projectId))
       : undefined;
   if (html !== undefined) {
     await snapshotPageBeforeWrite({ projectId, pageId, nextHtml: html, force: forceSnapshot });
@@ -451,13 +464,15 @@ export const updateProjectPagesHtmlForUser = async ({
   if (!project) return "not_found" as const;
 
   const tokens = await getDesignTokens(projectId);
-  const writes = pages.map(({ pageId, htmlContent, expectedHtmlContent }) => ({
-    pageId,
-    html: applyDesignTokens(htmlContent, tokens),
-    // The editor holds the HTML it last sent, while the row holds that HTML
-    // with the tokens applied, so either one means nothing changed since.
-    expected: [...new Set([expectedHtmlContent, applyDesignTokens(expectedHtmlContent, tokens)])],
-  }));
+  const writes = await Promise.all(
+    pages.map(async ({ pageId, htmlContent, expectedHtmlContent }) => ({
+      pageId,
+      html: await finishPageHtml(projectId, htmlContent, tokens),
+      // The editor holds the HTML it last sent, while the row holds that HTML
+      // finished, so either one means nothing changed since.
+      expected: [...new Set([expectedHtmlContent, await finishPageHtml(projectId, expectedHtmlContent, tokens)])],
+    })),
+  );
   // Version snapshots sit outside the transaction. One left behind by a
   // failed write holds HTML the page still has, which is harmless.
   for (const { pageId, html } of writes) {

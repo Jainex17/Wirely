@@ -205,12 +205,13 @@ const ensureIframeCspMeta = (value: string) => {
   return `<!doctype html><html><head>${IFRAME_CSP_META_TAG}</head><body>${withoutExistingCsp}</body></html>`;
 };
 
+/** Cleans markup that is part of a page, such as a component, without wrapping it in a document. */
+export const sanitizeFragment = (html: string): string =>
+  sanitizeUnsafeNavigation(
+    sanitizeImageSources(removeEventHandlers(removeDisallowedTags(sanitizeScriptTags(html)))),
+  );
+
 export const sanitizeIframeHtml = (html: string): string => {
   if (!html) return "";
-  const sanitized = sanitizeUnsafeNavigation(
-    sanitizeImageSources(
-      removeEventHandlers(removeDisallowedTags(sanitizeScriptTags(html))),
-    ),
-  );
-  return ensureIframeCspMeta(sanitized);
+  return ensureIframeCspMeta(sanitizeFragment(html));
 };

@@ -97,7 +97,7 @@ export const isSelfClosing = (tag: Tag) =>
   VOID_TAGS.has(tag.name) || tag.attributes.trimEnd().endsWith("/");
 
 /** Where `tag`'s element closes. A void element closes where it opens. */
-const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
+export const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
   if (isSelfClosing(tag)) return { closeStart: tag.end, end: tag.end };
   let depth = 1;
   for (const next of tags) {
@@ -112,7 +112,7 @@ const findElementClose = (tag: Tag, tags: Generator<Tag>) => {
  * Walks the visible elements of <body>, calling `visit` with each opening tag.
  * Elements inside an opaque element such as <svg> are skipped.
  */
-const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
+export const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
   let inBody = !/<body\b/i.test(html);
   let opaque: { name: string; depth: number } | null = null;
   for (const tag of scanTags(html)) {
@@ -137,7 +137,7 @@ const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
 };
 
 // FNV-1a. It only has to spread ids apart, not resist anyone.
-const hashString = (value: string, seed = 0x811c9dc5) => {
+export const hashString = (value: string, seed = 0x811c9dc5) => {
   let hash = seed;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);
@@ -392,7 +392,7 @@ const TAILWIND_COLOR_NAMES =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 
 // Unprefixed color utilities only: `hover:text-white` and `text-lg` stay.
-const colorClassPattern = (property: NodeColorProperty) =>
+export const colorClassPattern = (property: NodeColorProperty) =>
   new RegExp(
     `^${property}-(?:(?:${TAILWIND_COLOR_NAMES})-\\d{2,3}|white|black|transparent|current|inherit|\\[(?:#|rgb|hsl|oklch|color)[^\\]]*\\])(?:\\/\\S+)?$`,
   );
@@ -432,7 +432,7 @@ export const setNodeColor = (
   return html.slice(0, span.start) + nextOpenTag + html.slice(span.openEnd);
 };
 
-const escapeAttribute = (value: string) =>
+export const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** Sets one attribute on the element's opening tag, adding it when missing. Null when the element is gone. */
@@ -450,7 +450,7 @@ export const setNodeAttribute = (html: string, nodeId: string, name: string, val
 
 // One attribute at a time, so a name inside another attribute's value, like
 // "hidden" in class="md:hidden", never matches.
-const ATTRIBUTE_PATTERN = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
+export const ATTRIBUTE_PATTERN = /\s+([^\s"'>/=]+)(?:\s*=\s*("[^"]*"|'[^']*'|[^\s>]+))?/g;
 
 /** Removes one attribute from the element's opening tag. Null when the element is gone. */
 export const removeNodeAttribute = (html: string, nodeId: string, name: string) => {
@@ -532,7 +532,7 @@ export const NODE_STYLE_PROPERTIES = {
 
 export type NodeStyleProperty = keyof typeof NODE_STYLE_PROPERTIES;
 
-const unescapeAttribute = (value: string) =>
+export const unescapeAttribute = (value: string) =>
   value
     .replace(/&quot;/g, '"')
     .replace(/&#0*39;/g, "'")
@@ -541,7 +541,7 @@ const unescapeAttribute = (value: string) =>
     .replace(/&amp;/g, "&");
 
 /** Splits a style attribute on the semicolons that end declarations, not those inside url() or quotes. */
-const splitDeclarations = (style: string) => {
+export const splitDeclarations = (style: string) => {
   const declarations: string[] = [];
   let depth = 0;
   let quote = "";
@@ -565,7 +565,7 @@ const splitDeclarations = (style: string) => {
   return declarations.map((declaration) => declaration.trim()).filter(Boolean);
 };
 
-const declarationName = (declaration: string) =>
+export const declarationName = (declaration: string) =>
   declaration.slice(0, declaration.indexOf(":")).trim().toLowerCase();
 
 /** The inline values the inspector set on the element, by property. */

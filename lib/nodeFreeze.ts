@@ -16,6 +16,7 @@
  * Hover styles, media queries, and animations are page rules, not resolved
  * values, so a frozen element keeps how it looks at rest and loses those.
  */
+import { COMPONENT_ATTRIBUTE, PART_ATTRIBUTE } from "@/lib/components";
 import { findNodeSpan, NODE_ID_ATTRIBUTE, stampNodeIds } from "@/lib/pageNodes";
 
 // Inherited properties a page usually sets on <body>, which the moved element
@@ -401,10 +402,12 @@ const freezeDeclarations = (rendered: Element, isRoot: boolean) => {
 /**
  * The element `nodeId` from `html` as markup that renders the same on any
  * page, its own look written inline and its ids removed so the page it lands
- * on gives it new ones. `rendered` is the page as the canvas drew it, where
- * each element is found by its id. Null when the element is not on the page.
+ * on gives it new ones, unless `keepIds`. Component links go too: inline
+ * styles would read as changes the user made to the copy. `rendered` is the
+ * page as the canvas drew it, where each element is found by its id. Null when
+ * the element is not on the page.
  */
-export const freezeElement = (html: string, nodeId: string, rendered: ParentNode) => {
+export const freezeElement = (html: string, nodeId: string, rendered: ParentNode, keepIds = false) => {
   const source = stampNodeIds(html);
   const span = findNodeSpan(source, nodeId);
   if (!span) return null;
@@ -428,6 +431,10 @@ export const freezeElement = (html: string, nodeId: string, rendered: ParentNode
     entry.element.setAttribute("style", serializeDeclarations(entry.declarations));
     if (!entry.keepsClasses) entry.element.removeAttribute("class");
   }
-  for (const element of elements) element.removeAttribute(NODE_ID_ATTRIBUTE);
+  for (const element of elements) {
+    if (!keepIds) element.removeAttribute(NODE_ID_ATTRIBUTE);
+    element.removeAttribute(COMPONENT_ATTRIBUTE);
+    element.removeAttribute(PART_ATTRIBUTE);
+  }
   return root.outerHTML;
 };

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   customType,
   index,
@@ -11,6 +12,7 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import type { ArrangementRows } from "@/lib/canvasArrangement";
+import type { ComponentVersion } from "@/lib/components";
 
 export const projectStatusEnum = pgEnum("project_status", ["active", "archived"]);
 // No longer read. A project used to be HTML or design; every project is now
@@ -313,6 +315,37 @@ export const projectMemory = pgTable("project_memory", {
   version: integer("version").default(0).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/**
+ * A component of the project, such as its nav. Pages hold rendered copies of
+ * it, see `lib/components.ts`. `history` keeps past versions, which a copy
+ * rendered from one of them needs to tell its own changes from the
+ * component's. A copy naming a deleted component is plain markup.
+ */
+export const projectComponents = pgTable(
+  "project_components",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    html: text("html").notNull(),
+    /** The file in the user's codebase this component matches. */
+    codePath: text("code_path"),
+    /** Bumped on every change to `html`. A save only lands on the version it read. */
+    version: integer("version").default(1).notNull(),
+    history: jsonb("history").$type<ComponentVersion[]>().default([]).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    projectNameUnique: uniqueIndex("project_components_project_name_idx").on(
+      table.projectId,
+      sql`lower(${table.name})`,
+    ),
+  }),
+);
 
 /**
  * The HTML an MCP agent last wrote to a page, so get_page_changes can tell it
