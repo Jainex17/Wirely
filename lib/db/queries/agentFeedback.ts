@@ -152,8 +152,8 @@ const CROSSED_CANCEL_MS = 10_000;
  * while the cancel was on its way, nobody read them, so they are queued again.
  * False when there is no such wait, or not yet.
  *
- * Two of the user's agents can use the same request id. The other one's wait
- * then ends too, and is told to call again.
+ * `requestId` includes the client's session, since two agents number their
+ * calls alike.
  */
 export const cancelAgentWait = async (userId: string, requestId: string) => {
   const db = getDb();

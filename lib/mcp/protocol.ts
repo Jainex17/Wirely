@@ -2,9 +2,8 @@
  * The wire protocol for Wirely's MCP endpoint, hand-rolled on purpose.
  *
  * The server is stateless: every POST carries one complete JSON-RPC message and
- * gets one JSON body back. There is no SSE channel, no session id, and nothing
- * stored between requests, which is the only shape a serverless function can
- * hold. That leaves four methods to implement, well under the size where the
+ * gets one JSON body back. There is no SSE channel and nothing stored between
+ * requests, which is the only shape a serverless function can hold. That leaves four methods to implement, well under the size where the
  * MCP SDK and its long-lived Node-server assumptions pay for themselves.
  *
  * This module stays pure: no database, no network. `lib/mcp/tools.ts` holds the

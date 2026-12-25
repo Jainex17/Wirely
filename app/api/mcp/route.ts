@@ -2,8 +2,8 @@
  * The Wirely MCP endpoint.
  *
  * Stateless streamable HTTP: clients POST one JSON-RPC message and read one
- * JSON body back. No SSE channel and no session survive between requests,
- * which is the only shape a serverless function can hold.
+ * JSON body back. No SSE channel and no session state survive between
+ * requests, which is the only shape a serverless function can hold.
  *
  * Auth uses the personal bearer tokens minted in settings. Tokens are accepted
  * only here, never on the session-authenticated profile routes.
@@ -43,11 +43,22 @@ export const maxDuration = 60;
  */
 const MCP_BODY_MAX_BYTES = 4 * 1024 * 1024;
 
-/** Keeps the number 1 and the string "1" apart, which JSON-RPC does. */
-const requestIdKey = (id: unknown) => JSON.stringify(id ?? null).slice(0, 200);
+const SESSION_HEADER = "mcp-session-id";
 
-const json = (body: unknown, status = 200) =>
-  Response.json(body, { status });
+/**
+ * Names one call among all of a user's. A JSON-RPC id is only unique within a
+ * session, and two agents both count from 1, so without the session one agent's
+ * cancel could end the other's wait. The session is a random id handed out on
+ * initialize that the client sends back. Nothing about it is stored.
+ */
+const requestKey = (request: Request, id: unknown) => {
+  const session = request.headers.get(SESSION_HEADER) ?? "";
+  // JSON keeps the number 1 and the string "1" apart, which JSON-RPC does.
+  return `${session.slice(0, 100)} ${JSON.stringify(id ?? null).slice(0, 200)}`;
+};
+
+const json = (body: unknown, status = 200, headers?: HeadersInit) =>
+  Response.json(body, { status, headers });
 
 /**
  * The 401 challenge clients discover the connect flow from. `resource_metadata`
@@ -91,7 +102,7 @@ export async function POST(request: Request) {
       // only word that nobody reads its answer. Waits are the one long call.
       if (method === "notifications/cancelled") {
         const cancel = () =>
-          cancelAgentWait(user.id, requestIdKey(params.requestId)).catch((error: unknown) => {
+          cancelAgentWait(user.id, requestKey(request, params.requestId)).catch((error: unknown) => {
             if (!isMissingRelationError(error)) logger.error("mcp.cancel_failed", { error });
             return true;
           });
@@ -111,6 +122,8 @@ export async function POST(request: Request) {
             serverInfo: { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
             instructions: MCP_INSTRUCTIONS,
           }),
+          200,
+          { [SESSION_HEADER]: crypto.randomUUID() },
         );
 
       case "tools/list":
@@ -129,7 +142,7 @@ export async function POST(request: Request) {
         const origin = editorLinkOrigin(new URL(request.url).origin);
         const result = callTool(user.id, name, args, origin, {
           signal: request.signal,
-          id: requestIdKey(id),
+          id: requestKey(request, id),
         });
         // vercel.json has the host report a client that hung up, so a wait does
         // not take a comment nobody will read. The host may then end the

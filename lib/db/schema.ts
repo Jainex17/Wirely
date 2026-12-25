@@ -313,7 +313,7 @@ export const projectAgentWaits = pgTable("project_agent_waits", {
     .references(() => projects.id, { onDelete: "cascade" }),
   /** Null once the call ended or its client cancelled it. */
   waitId: uuid("wait_id"),
-  /** The call's JSON-RPC id, which is all a client's cancel message names. */
+  /** The client session and JSON-RPC id of the call, which is what a cancel message names. */
   requestId: text("request_id"),
   /** The editor shows an agent as listening until then. */
   listeningUntil: timestamp("listening_until", { withTimezone: true }),

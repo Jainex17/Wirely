@@ -172,7 +172,7 @@ type ToolHandler = (
 export interface ToolRequest {
   /** Aborted when the client hangs up. */
   signal: AbortSignal;
-  /** The JSON-RPC id, as `requestIdKey` writes it. */
+  /** Names the call among all of the user's, for a cancel to find it. */
   id: string;
 }
 
