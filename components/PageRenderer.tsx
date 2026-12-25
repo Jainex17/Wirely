@@ -336,8 +336,10 @@ export default React.memo(function PageRenderer({
       if (!response.ok || !payload?.comment) {
         throw new Error(payload?.error || "Could not add the comment.");
       }
+      const added = payload.comment;
       const { comments, setComments } = useEditorStore.getState();
-      setComments([...comments, payload.comment]);
+      // The poll may have brought it in already.
+      setComments([...comments.filter((comment) => comment.id !== added.id), added]);
       setCommentDraft(null);
       if (!sendToAgent) toast.success("Comment added.");
       else if (payload.comment.agent) announceSent(projectId);

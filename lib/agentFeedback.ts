@@ -27,7 +27,7 @@ const BETWEEN_WAITS_MS = 30_000;
 /** A gap this long means the last run of waits ended and this is a new one. */
 const NEW_RUN_AFTER_MS = 3 * 60_000;
 /** An agent that calls again this soon after being told to stop did not listen. A user asking again takes longer. */
-const IGNORED_STOP_MS = 15_000;
+const IGNORED_STOP_MS = 8_000;
 
 export interface WaitState {
   quietWaits: number;

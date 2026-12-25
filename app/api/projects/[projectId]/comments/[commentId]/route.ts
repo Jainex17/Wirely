@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { cancelCommentSend, sendCommentToAgent } from "@/lib/db/queries/agentFeedback";
+import { cancelCommentSend, clearDeliveredSend, sendCommentToAgent } from "@/lib/db/queries/agentFeedback";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { deleteProjectComment, setProjectCommentResolved } from "@/lib/db/queries/reviews";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
@@ -55,6 +55,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     if (!(await setProjectCommentResolved({ projectId: project.id, commentId, resolved }))) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });
     }
+    if (!resolved) await clearDeliveredSend(commentId);
     return NextResponse.json({ ok: true });
   } catch (error) {
     if (isMissingRelationError(error)) {

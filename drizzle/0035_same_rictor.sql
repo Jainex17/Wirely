@@ -1,5 +1,7 @@
 CREATE TABLE "project_agent_waits" (
 	"project_id" uuid PRIMARY KEY NOT NULL,
+	"wait_id" uuid,
+	"request_id" text,
 	"listening_until" timestamp with time zone,
 	"quiet_waits" integer DEFAULT 0 NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL

@@ -30,7 +30,7 @@ import {
   WAIT_HOLD_MS,
   WAIT_TOOL_NAME,
 } from "@/lib/agentFeedback";
-import { getAgentWait, saveAgentWait, takeSentComments } from "@/lib/db/queries/agentFeedback";
+import { clearDeliveredSend, endAgentWait, getAgentWait, startAgentWait, takeSentComments } from "@/lib/db/queries/agentFeedback";
 import { assetPath } from "@/lib/assetPaths";
 import {
   describeComponentWrite,
@@ -165,9 +165,16 @@ type ToolHandler = (
   userId: string,
   args: ToolArgs,
   origin: string,
-  /** Aborted when the client hangs up. */
-  signal?: AbortSignal,
+  request?: ToolRequest,
 ) => Promise<ToolCallResult>;
+
+/** The HTTP request a call came in on, for a tool that holds it open. */
+export interface ToolRequest {
+  /** Aborted when the client hangs up. */
+  signal: AbortSignal;
+  /** The JSON-RPC id, as `requestIdKey` writes it. */
+  id: string;
+}
 
 const listProjects: ToolHandler = async (userId, args, origin) => {
   const parsed = z.object({ query: z.string().trim().max(TITLE_MAX_CHARS).optional() }).safeParse(args);
@@ -801,7 +808,7 @@ const listComments: ToolHandler = async (userId, args) => {
   return succeed(JSON.stringify(comments));
 };
 
-const waitForFeedback: ToolHandler = async (userId, args, _origin, signal) => {
+const waitForFeedback: ToolHandler = async (userId, args, _origin, request) => {
   const parsed = z.object({ projectId: z.string().trim().min(1) }).safeParse(args);
   if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
 
@@ -811,33 +818,45 @@ const waitForFeedback: ToolHandler = async (userId, args, _origin, signal) => {
   try {
     const wait = beginWait(await getAgentWait(project.id), new Date());
     if (wait.refused) {
-      await saveAgentWait(project.id, { quietWaits: MAX_QUIET_WAITS, listeningUntil: null });
-      return fail("You were told to stop waiting. End your turn. Wait again only when the user asks you to.");
+      await startAgentWait(project.id, { waitId: null, requestId: null, quietWaits: MAX_QUIET_WAITS, listeningUntil: null });
+      return fail(
+        "You were told to stop waiting, so end your turn. If the user has just asked you to keep waiting, call this " +
+          "again in 10 seconds.",
+      );
     }
-    await saveAgentWait(project.id, {
+    const waitId = crypto.randomUUID();
+    await startAgentWait(project.id, {
+      waitId,
+      requestId: request?.id ?? null,
       quietWaits: wait.quietWaits,
       listeningUntil: listeningUntil(new Date(Date.now() + WAIT_HOLD_MS)),
     });
 
-    const comments = await holdForResult(() => takeSentComments(project.id), {
+    const result = await holdForResult(() => takeSentComments(project.id, waitId), {
       holdMs: WAIT_HOLD_MS,
       everyMs: WAIT_CHECK_MS,
-      signal,
+      signal: request?.signal,
     });
-    if (comments) {
-      await saveAgentWait(project.id, { quietWaits: 0, listeningUntil: null });
+    if (result?.kind === "replaced") {
+      return succeed("Another agent started to wait for feedback on this project, so stop waiting and tell the user.");
+    }
+    if (result?.kind === "cancelled") {
+      return succeed("This wait was cancelled. If the user still wants you to wait, call wait_for_feedback again.");
+    }
+    if (result) {
+      await endAgentWait(project.id, waitId, { quietWaits: 0, listeningUntil: null });
       return succeed(
-        `The user sent ${comments.length} comment(s) on "${project.title}". For each one, read what it points at, make ` +
+        `The user sent ${result.comments.length} comment(s) on "${project.title}". For each one, read what it points at, make ` +
           "the change, and call resolve_comment. Leave one open if you could not do it, and tell the user why. Then call " +
-          `wait_for_feedback again.\n${JSON.stringify(formatCommentsForAgent(comments, {}))}`,
+          `wait_for_feedback again.\n${JSON.stringify(formatCommentsForAgent(result.comments, {}))}`,
       );
     }
 
     const quietWaits = wait.quietWaits + 1;
     const isLast = quietWaits >= MAX_QUIET_WAITS;
-    await saveAgentWait(project.id, {
+    await endAgentWait(project.id, waitId, {
       quietWaits,
-      listeningUntil: isLast || signal?.aborted ? null : listeningUntil(new Date()),
+      listeningUntil: isLast || request?.signal.aborted ? null : listeningUntil(new Date()),
     });
     return succeed(
       isLast
@@ -938,6 +957,7 @@ const resolveComment: ToolHandler = async (userId, args) => {
       resolved,
     }));
   if (!updated) return fail("Comment not found. Use list_comments for valid ids.");
+  if (!resolved) await clearDeliveredSend(parsed.data.commentId);
   return succeed(resolved ? "Comment resolved." : "Comment reopened.");
 };
 
@@ -1509,11 +1529,11 @@ export const callTool = async (
   name: string,
   args: ToolArgs,
   origin: string,
-  signal?: AbortSignal,
+  request?: ToolRequest,
 ): Promise<ToolCallResult> => {
   try {
     const handler = resolveHandler(name);
-    return typeof handler === "function" ? await handler(userId, args, origin, signal) : handler;
+    return typeof handler === "function" ? await handler(userId, args, origin, request) : handler;
   } catch (error) {
     logger.error("mcp.tool_failed", { tool: name, error });
     return fail("The tool failed on the server. It has been logged; try again.");

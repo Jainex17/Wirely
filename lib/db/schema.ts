@@ -303,11 +303,18 @@ export const projectCommentSends = pgTable(
   }),
 );
 
-/** The last `wait_for_feedback` call on a project, see `lib/agentFeedback.ts`. */
+/**
+ * The one `wait_for_feedback` call that may take a project's sent comments, see
+ * `lib/agentFeedback.ts`. A newer call replaces it.
+ */
 export const projectAgentWaits = pgTable("project_agent_waits", {
   projectId: uuid("project_id")
     .primaryKey()
     .references(() => projects.id, { onDelete: "cascade" }),
+  /** Null once the call ended or its client cancelled it. */
+  waitId: uuid("wait_id"),
+  /** The call's JSON-RPC id, which is all a client's cancel message names. */
+  requestId: text("request_id"),
   /** The editor shows an agent as listening until then. */
   listeningUntil: timestamp("listening_until", { withTimezone: true }),
   /** Waits in a row that ended with nothing sent. */

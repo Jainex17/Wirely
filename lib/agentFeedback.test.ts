@@ -16,7 +16,7 @@ describe("beginWait", () => {
 
   it("refuses an agent that ignores the stop, and lets the user start it again", () => {
     expect(beginWait(ago(3, MAX_QUIET_WAITS), now)).toEqual({ refused: true });
-    expect(beginWait(ago(40, MAX_QUIET_WAITS), now)).toEqual({ refused: false, quietWaits: 0 });
+    expect(beginWait(ago(12, MAX_QUIET_WAITS), now)).toEqual({ refused: false, quietWaits: 0 });
   });
 });
 

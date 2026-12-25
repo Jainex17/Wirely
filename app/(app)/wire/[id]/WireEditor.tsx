@@ -87,8 +87,10 @@ const PAGE_SYNC_IDLE_INTERVAL_MS = 10_000;
 const PAGE_SYNC_IDLE_AFTER_MS = 2 * 60_000;
 // Review comments come from other people, slower than an agent writes pages.
 const COMMENT_SYNC_INTERVAL_MS = 20_000;
-// While the user is commenting or their agent has a comment, they are watching for it to change.
+// The user is watching for a change right after they open the comments, or
+// after a comment they sent moves. Left like that, the tab goes back to slow.
 const COMMENT_SYNC_ACTIVE_INTERVAL_MS = 4_000;
+const COMMENT_SYNC_ACTIVE_FOR_MS = 5 * 60_000;
 
 export default function WireEditor({
   wireId,
@@ -253,12 +255,16 @@ export default function WireEditor({
     };
   }, [applyCanvasArrangement, applyServerPageChanges, pagesLoadedAt, setProjectTitle, wireId]);
 
-  const isAgentOnComments = useEditorStore((state) =>
-    state.comments.some((comment) => comment.agent && comment.resolvedAt === null),
+  const agentComments = useEditorStore((state) =>
+    state.comments
+      .filter((comment) => comment.agent && comment.resolvedAt === null)
+      .map((comment) => `${comment.id}:${comment.agent}`)
+      .join(),
   );
-  const commentSyncMs =
-    isCommentMode || isAgentOnComments ? COMMENT_SYNC_ACTIVE_INTERVAL_MS : COMMENT_SYNC_INTERVAL_MS;
+  const isWatchingComments = isCommentMode || agentComments !== "";
   useEffect(() => {
+    const startedAt = Date.now();
+    let timeoutId = 0;
     let isStopped = false;
     const load = async () => {
       if (document.visibilityState !== "visible") return;
@@ -278,15 +284,25 @@ export default function WireEditor({
     };
 
     const cancelFirstLoad = whenIdle(() => void load());
-    const intervalId = window.setInterval(load, commentSyncMs);
+    const schedule = () => {
+      const isActive = isWatchingComments && Date.now() - startedAt < COMMENT_SYNC_ACTIVE_FOR_MS;
+      timeoutId = window.setTimeout(
+        async () => {
+          await load();
+          if (!isStopped) schedule();
+        },
+        isActive ? COMMENT_SYNC_ACTIVE_INTERVAL_MS : COMMENT_SYNC_INTERVAL_MS,
+      );
+    };
+    schedule();
     document.addEventListener("visibilitychange", load);
     return () => {
       isStopped = true;
       cancelFirstLoad();
-      window.clearInterval(intervalId);
+      window.clearTimeout(timeoutId);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [commentSyncMs, wireId]);
+  }, [agentComments, isWatchingComments, wireId]);
 
   // Tells the server what the user picked, so an MCP agent's get_selection can
   // act on "this" without the user copying a link. A picked element wins over

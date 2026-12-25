@@ -31,7 +31,12 @@ export const updateProjectComment = async (
       ? comments.filter((candidate) => candidate.id !== comment.id)
       : comments.map((candidate) =>
           candidate.id === comment.id
-            ? { ...candidate, resolvedAt: change.resolved ? new Date().toISOString() : null }
+            ? {
+                ...candidate,
+                resolvedAt: change.resolved ? new Date().toISOString() : null,
+                // Reopened, the agent that took it thinks it is done.
+                agent: !change.resolved && candidate.agent === "delivered" ? null : candidate.agent,
+              }
             : candidate,
         ),
   );

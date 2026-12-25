@@ -12,6 +12,8 @@ import { after } from "next/server";
 import { WAIT_TOOL_NAME } from "@/lib/agentFeedback";
 import { editorLinkOrigin } from "@/lib/appUrl";
 import { authenticateAgentRequest } from "@/lib/auth/apiToken";
+import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { cancelAgentWait } from "@/lib/db/queries/agentFeedback";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
 import { MCP_SCOPE } from "@/lib/mcp/oauth/metadata";
@@ -40,6 +42,9 @@ export const maxDuration = 60;
  * the local-agent result route uses for generated screens.
  */
 const MCP_BODY_MAX_BYTES = 4 * 1024 * 1024;
+
+/** Keeps the number 1 and the string "1" apart, which JSON-RPC does. */
+const requestIdKey = (id: unknown) => JSON.stringify(id ?? null).slice(0, 200);
 
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status });
@@ -81,6 +86,14 @@ export async function POST(request: Request) {
 
     // A notification expects no response body, just acknowledgment.
     if (outcome.message.kind === "notification") {
+      const { method, params } = outcome.message;
+      // A client that cancels a call can leave the request open, so this is the
+      // only word that nobody reads its answer. Waits are the one long call.
+      if (method === "notifications/cancelled") {
+        await cancelAgentWait(user.id, requestIdKey(params.requestId)).catch((error: unknown) => {
+          if (!isMissingRelationError(error)) logger.error("mcp.cancel_failed", { error });
+        });
+      }
       return new Response(null, { status: 202 });
     }
 
@@ -111,10 +124,13 @@ export async function POST(request: Request) {
         }
         logger.info("mcp.tool_called", { tool: name });
         const origin = editorLinkOrigin(new URL(request.url).origin);
-        const result = callTool(user.id, name, args, origin, request.signal);
-        // vercel.json lets the host end a request whose client hung up, so a
-        // wait does not take a comment nobody will read. Every other tool still
-        // finishes its writes.
+        const result = callTool(user.id, name, args, origin, {
+          signal: request.signal,
+          id: requestIdKey(id),
+        });
+        // vercel.json has the host report a client that hung up, so a wait does
+        // not take a comment nobody will read. The host may then end the
+        // request, and every other tool still has to finish its writes.
         if (name !== WAIT_TOOL_NAME) after(() => result);
         return json(rpcResult(id, await result));
       }
