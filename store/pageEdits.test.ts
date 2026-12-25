@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { toast } from "@/components/ui/sonner";
-import { setNodeText } from "@/lib/pageNodes";
+import { setNodeText, stampNodeIds } from "@/lib/pageNodes";
 import { removeNode } from "@/lib/pageTree";
 import { createPixelGrid, pixelGridToHtml, readPixelGrid, writePixelGrid } from "@/lib/pixelArt";
 import {
@@ -89,6 +89,18 @@ describe("two people editing one frame", () => {
     expect(server.html).toContain(">Mine<");
     expect(server.html).toContain(">Theirs<");
     expect(useEditorStore.getState().pages[0].iframeHtml).toBe(server.html);
+  });
+
+  it("keeps both changes on a page whose elements never got ids", async () => {
+    const plain = "<h1>Title</h1><p>Text</p>";
+    resetStore();
+    useEditorStore.getState().setPageHtml("page-1", plain);
+    const titleId = /data-wirely-id="([^"]+)"/.exec(stampNodeIds(plain))![1];
+    const server = sharedServer("<h1>Title</h1><p>Theirs</p>");
+    commitPageEdit("project", "page-1", (html) => setNodeText(html, titleId, "Mine"));
+    await settle();
+    expect(server.html).toContain(">Mine</h1>");
+    expect(server.html).toContain(">Theirs</p>");
   });
 
   it("shows the other person's version when the change no longer fits", async () => {

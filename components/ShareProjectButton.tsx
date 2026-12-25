@@ -77,7 +77,7 @@ export default function ShareProjectButton({ projectId }: { projectId: string })
               Let teammates edit with you, or send a link to people who should only comment.
             </DialogDescription>
           </DialogHeader>
-          <section className="space-y-2">
+          <section className="min-w-0 space-y-2">
             <h3 className="text-sm font-medium text-foreground">Can edit</h3>
             <p className="text-xs text-muted-foreground">
               They and their agents can change every frame. Only you can delete the project or
@@ -85,7 +85,7 @@ export default function ShareProjectButton({ projectId }: { projectId: string })
             </p>
             {isOpen ? <ProjectPeople projectId={projectId} /> : null}
           </section>
-          <section className="space-y-2 border-t border-border pt-4">
+          <section className="min-w-0 space-y-2 border-t border-border pt-4">
             <h3 className="text-sm font-medium text-foreground">Can comment</h3>
             <p className="text-xs text-muted-foreground">
               Anyone signed in to Wirely with this link can see every frame and leave comments.

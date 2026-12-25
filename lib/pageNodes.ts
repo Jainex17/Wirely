@@ -208,6 +208,55 @@ export const stampNodeIds = (html: string) => {
   return parts.join("");
 };
 
+/** Every visible element's id, opening tag without it, and the text right after that tag. */
+const readElements = (html: string) => {
+  const elements: Array<{ insertAt: number; id: string | null; open: string; text: string }> = [];
+  forEachVisibleElement(html, (tag) => {
+    const next = html.indexOf("<", tag.end);
+    elements.push({
+      insertAt: tag.start + 1 + tag.name.length,
+      id: readNodeId(tag.attributes),
+      open: `${tag.name}${tag.attributes.replace(NODE_ID_PATTERN, "")}`,
+      text: html.slice(tag.end, next === -1 ? undefined : next).trim(),
+    });
+  });
+  return elements;
+};
+
+/**
+ * Gives the elements of `html` the ids they have in `from`, an earlier version
+ * of the page. New ids come from the whole document, so the same element gets
+ * another one after any change elsewhere, and an edit made on `from` would not
+ * find it. Only when every element is plainly the same one with at most its
+ * text or its attributes changed. Otherwise `html` comes back as it is, since an
+ * edit that finds nothing is safer than one that lands on the wrong element.
+ */
+export const carryNodeIds = (html: string, from: string) => {
+  const before = readElements(from);
+  const after = readElements(html);
+  if (before.length !== after.length) return html;
+  const texts = new Set(before.map((element) => element.text).filter(Boolean));
+  const opens = new Set(before.map((element) => element.open));
+  const isSame = after.every(({ id, open, text }, index) => {
+    const old = before[index];
+    if (id !== null && id !== old.id) return false;
+    if (open.split(/\s/, 1)[0] !== old.open.split(/\s/, 1)[0]) return false;
+    // Something that was elsewhere before means elements moved.
+    if (text !== old.text) return open === old.open && !texts.has(text);
+    return open === old.open || !opens.has(open);
+  });
+  if (!isSame) return html;
+  const parts: string[] = [];
+  let last = 0;
+  after.forEach(({ id, insertAt }, index) => {
+    const carried = before[index].id;
+    if (id !== null || carried === null) return;
+    parts.push(html.slice(last, insertAt), ` ${NODE_ID_ATTRIBUTE}="${carried}"`);
+    last = insertAt;
+  });
+  return parts.join("") + html.slice(last);
+};
+
 export interface NodeSpan {
   /** Start of the opening tag. */
   start: number;

@@ -22,7 +22,7 @@ import {
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
 import { freezeElement } from "@/lib/nodeFreeze";
-import { findNodeSpan, getNodeHtml, stampNodeIds } from "@/lib/pageNodes";
+import { carryNodeIds, findNodeSpan, getNodeHtml, stampNodeIds } from "@/lib/pageNodes";
 import {
   appendToPage,
   carryIconStylesheet,
@@ -119,7 +119,8 @@ const persistPagesHtml = async (projectId: string, pages: PageSave[]) => {
 
       const current = await readServerHtml(projectId, only.pageId);
       if (current === undefined) throw new Error("The page is gone.");
-      const merged = mergePixelEdit(current, only.before, only.html) ?? only.edit?.(stampNodeIds(current)) ?? null;
+      const repeat = () => only.edit?.(stampNodeIds(carryNodeIds(current, stampNodeIds(only.before))));
+      const merged = mergePixelEdit(current, only.before, only.html) ?? repeat() ?? null;
       if (merged === null) throw new PageConflictError({ pageId: only.pageId, html: current });
       next = [{ id: only.pageId, htmlContent: merged, expectedHtmlContent: current }];
     }
