@@ -1,5 +1,17 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { commitPagesEdit, createAssetPage } from "@/store/pageEdits";
+import { toast } from "@/components/ui/sonner";
+import { removeNode } from "@/lib/pageTree";
+import {
+  applyPartToAllCopies,
+  commitPageEdit,
+  commitPagesEdit,
+  copySelectedElement,
+  createAssetPage,
+  detachSelectedCopy,
+  insertComponent,
+  pasteElement,
+  resetCopy,
+} from "@/store/pageEdits";
 import { useEditorStore } from "@/store/useEditorStore";
 
 const asset = { id: "0f8fad5b-d9cb-469f-a165-70867728950e", name: "Photo", width: 400, height: 300 };
@@ -107,5 +119,215 @@ describe("commitPagesEdit", () => {
     await settle();
     expect(htmlOf("source")).toBe("<p>later edit</p>");
     expect(htmlOf("target")).toBe("<div>moved</div>");
+  });
+});
+
+describe("linked components", () => {
+  const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+  const nav = {
+    id,
+    name: "Nav",
+    version: 1,
+    codePath: null,
+    html: '<nav data-wirely-id="aa"><a data-wirely-id="bb">Home</a></nav>',
+  };
+  const copy = (label: string) =>
+    `<nav data-wirely-id="n1" data-wirely-component="${id}:1" data-wirely-part="aa"><a data-wirely-id="a1" data-wirely-part="bb">${label}</a></nav>`;
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  const open = (html: string, nodeId: string | null = null) =>
+    useEditorStore.setState({
+      ...useEditorStore.getInitialState(),
+      pages: [
+        { id: "page-1", title: "Page 1", sections: [], tabId: "tab-home", iframeHtml: html },
+        { id: "page-2", title: "Page 2", sections: [], tabId: "tab-home", iframeHtml: '<p data-wirely-id="p2">Two</p>' },
+      ],
+      pageStackOrder: ["page-1", "page-2"],
+      focusedPageId: "page-1",
+      components: [nav],
+      selectedNode: nodeId ? { pageId: "page-1", nodeId, tag: "a", color: null, background: null } : null,
+    });
+  const htmlOf = (pageId = "page-1") =>
+    useEditorStore.getState().pages.find((page) => page.id === pageId)?.iframeHtml;
+  const removeLink = (record: boolean) =>
+    commitPageEdit("project", "page-1", (html) => removeNode(html, "a1"), { record });
+
+  it("refuses an edit that changes the layout inside a copy", async () => {
+    open(copy("Home"));
+    const requests = fakeServer(200);
+    expect(removeLink(true)).toBeNull();
+    await settle();
+    expect(htmlOf()).toBe(copy("Home"));
+    expect(requests).toHaveLength(0);
+  });
+
+  it("lets undo put an earlier layout back", () => {
+    open(copy("Home"));
+    fakeServer(200);
+    expect(removeLink(false)).toBe(
+      `<nav data-wirely-id="n1" data-wirely-component="${id}:1" data-wirely-part="aa"></nav>`,
+    );
+  });
+
+  it("inserts a copy after the whole copy that holds the pick", () => {
+    open(copy("Home"), "a1");
+    fakeServer(200);
+    insertComponent("project", nav);
+    const newId = useEditorStore.getState().selectedNode?.nodeId;
+    expect(htmlOf()?.startsWith(`${copy("Home")}<nav`)).toBe(true);
+    expect(htmlOf()?.replace(/ data-wirely-id="[^"]*"/g, "")).toBe(
+      `<nav data-wirely-component="${id}:1" data-wirely-part="aa"><a data-wirely-part="bb">Home</a></nav>`.repeat(2),
+    );
+    expect(newId).not.toBe("n1");
+    expect(htmlOf()).toContain(`data-wirely-id="${newId}"`);
+  });
+
+  it("detaches the picked copy and keeps its markup", () => {
+    open(copy("Home"), "a1");
+    fakeServer(200);
+    detachSelectedCopy("project");
+    expect(htmlOf()).toBe(
+      '<nav data-wirely-id="n1" data-wirely-part="aa"><a data-wirely-id="a1" data-wirely-part="bb">Home</a></nav>',
+    );
+  });
+
+  it("resets the picked copy to its component", () => {
+    open(copy("Start"), "a1");
+    fakeServer(200);
+    resetCopy("project");
+    expect(htmlOf()).toContain(">Home</a></nav>");
+    expect(htmlOf()).not.toContain("Start");
+    expect(htmlOf()).toContain(`<nav data-wirely-id="n1" data-wirely-component="${id}:1"`);
+  });
+
+  it("keeps a copy linked when its root is pasted on another frame", () => {
+    open(copy("Home"), "n1");
+    fakeServer(200);
+    expect(copySelectedElement("project", false)).toBe(true);
+    useEditorStore.setState({ selectedNode: null, focusedPageId: "page-2" });
+    pasteElement("project");
+    expect(htmlOf("page-2")?.replace(/ data-wirely-id="[^"]*"/g, "")).toBe(
+      `<p>Two</p><nav data-wirely-component="${id}:1" data-wirely-part="aa"><a data-wirely-part="bb">Home</a></nav>`,
+    );
+  });
+
+  /** Answers component changes as the server does, and records what is sent. */
+  const componentServer = (onChange?: () => void) => {
+    const versions = [nav.html];
+    const sent: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      sent.push(body);
+      if (!url.includes("/components/")) return Response.json({});
+      onChange?.();
+      versions.push(typeof body.restoreVersion === "number" ? versions[body.restoreVersion - 1] : nav.html.replace("Home", "Start"));
+      const version = versions.length;
+      return Response.json({
+        component: { ...nav, version, html: versions[version - 1] },
+        previous: { version: version - 1, html: versions[version - 2] },
+        pageCount: 2,
+        stale: [],
+        unlinked: [],
+      });
+    }) as typeof fetch;
+    return sent;
+  };
+  const labels = () =>
+    ["page-1", "page-2"].map((pageId) => /<a [^>]*>([^<]*)</.exec(htmlOf(pageId) ?? "")?.[1]);
+  /** Runs Apply and returns its toast's Undo. */
+  const applyWithUndo = async () => {
+    const success = toast.success;
+    let undo = async () => {};
+    toast.success = ((_message: unknown, options: { action: { onClick: () => void } }) => {
+      undo = async () => {
+        options.action.onClick();
+        for (let turn = 0; turn < 5; turn += 1) await settle();
+      };
+      return 0;
+    }) as unknown as typeof toast.success;
+    await applyPartToAllCopies("project");
+    toast.success = success;
+    return undo;
+  };
+
+  it("shows an applied element on every frame, and undoes it without the copies' own text", async () => {
+    open(copy("Start"), "a1");
+    useEditorStore.getState().setPageHtml("page-2", copy("Home"));
+    const sent = componentServer();
+    const undo = await applyWithUndo();
+    expect(sent[0]).toEqual({ copyHtml: copy("Start"), partKey: "bb" });
+    expect(labels()).toEqual(["Start", "Start"]);
+    expect(useEditorStore.getState().components[0].version).toBe(2);
+
+    await undo();
+    expect(sent[1]).toEqual({ restoreVersion: 1 });
+    expect(labels()).toEqual(["Start", "Home"]);
+    expect(useEditorStore.getState().pendingSaveCount).toBe(0);
+  });
+
+  it("leaves a frame alone when its copy is older than any version the editor has", async () => {
+    open(copy("Start").replace(":1\"", ":2\""), "a1");
+    const old = copy("Home").replace("<a ", '<i data-wirely-id="x1" data-wirely-part="cc"></i><a ');
+    useEditorStore.setState({ components: [{ ...nav, version: 2 }] });
+    useEditorStore.getState().setPageHtml("page-2", old);
+    globalThis.fetch = (async () =>
+      Response.json({
+        component: { ...nav, version: 3, html: nav.html.replace("Home", "Start") },
+        previous: { version: 2, html: nav.html },
+        pageCount: 2,
+        stale: [],
+        unlinked: [],
+      })) as unknown as typeof fetch;
+    await applyWithUndo();
+    expect(htmlOf()).toContain(`${id}:3`);
+    expect(htmlOf("page-2")).toBe(old);
+  });
+
+  it("keeps an edit made while the undo runs", async () => {
+    open(copy("Start"), "a1");
+    let isUndoing = false;
+    componentServer(() => {
+      if (isUndoing) commitPageEdit("project", "page-1", (html) => html.replace("Start", "Newer"));
+    });
+    const undo = await applyWithUndo();
+    isUndoing = true;
+    await undo();
+    expect(labels()[0]).toBe("Newer");
+  });
+
+  it("applies the element that was picked, even when another is picked before its save lands", async () => {
+    open(copy("Start"), "a1");
+    const sent: unknown[] = [];
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return Response.json({ component: nav, previous: null, pageCount: 0, stale: [], unlinked: [] });
+    }) as typeof fetch;
+    useEditorStore.getState().beginSaving();
+    const applied = applyPartToAllCopies("project");
+    useEditorStore.setState({
+      selectedNode: { pageId: "page-2", nodeId: "p2", tag: "p", color: null, background: null },
+    });
+    useEditorStore.getState().endSaving();
+    await applied;
+    expect(sent).toEqual([{ copyHtml: copy("Start"), partKey: "bb" }]);
+  });
+
+  it("leaves the updated pages to the poll when a save started meanwhile", async () => {
+    open(copy("Start"), "a1");
+    useEditorStore.getState().setPageHtml("page-2", copy("Home"));
+    globalThis.fetch = (async () => {
+      useEditorStore.getState().beginSaving();
+      useEditorStore.getState().endSaving();
+      return Response.json({
+        component: { ...nav, version: 2, html: nav.html.replace("Home", "Start") },
+        previous: { version: 1, html: nav.html },
+        pageCount: 0,
+        stale: [],
+        unlinked: [],
+      });
+    }) as unknown as typeof fetch;
+    await applyPartToAllCopies("project");
+    expect(htmlOf("page-2")).toBe(copy("Home"));
   });
 });

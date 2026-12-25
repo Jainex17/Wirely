@@ -4,7 +4,9 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   BetweenHorizontalStart,
   Blend,
+  Component,
   Link2,
+  Loader2,
   MoveHorizontal,
   MoveVertical,
   Palette,
@@ -12,10 +14,12 @@ import {
   Square,
   SquareRoundCorner,
   Type,
+  Unlink,
   X,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { toast } from "@/components/ui/sonner";
+import { COMPONENT_NAME_FORMAT, findCopy, listCopies, pushPart } from "@/lib/components";
 import { previewNode } from "@/lib/nodePicker";
 import {
   buildNodeLink,
@@ -24,7 +28,9 @@ import {
   getNodeText,
   findNodeSpan,
   formatGradient,
+  getNodeHtml,
   type Gradient,
+  INLINE_COLOR_ATTRIBUTES,
   NODE_STYLE_PROPERTIES,
   type NodeColorProperty,
   type NodeStyleProperty,
@@ -48,7 +54,14 @@ import {
   readPageLinks,
   setPageLink,
 } from "@/lib/prototypeFlow";
-import { commitPageEdit } from "@/store/pageEdits";
+import {
+  applyPartToAllCopies,
+  commitPageEdit,
+  createComponent,
+  detachSelectedCopy,
+  resetCopy,
+} from "@/store/pageEdits";
+import { copiesOnPages } from "@/store/pageCopies";
 import { type SelectedNode, useEditorStore } from "@/store/useEditorStore";
 
 // Commits a color or style once the control has been still this long, so
@@ -93,9 +106,14 @@ export default function NodeInspector({ projectId, variant }: NodeInspectorProps
   }
   const exists = findNodeSpan(source, selectedNode.nodeId) !== null;
   const text = exists ? getNodeText(source, selectedNode.nodeId) : null;
-  // Reset only undoes a color set here, which is written as an arbitrary value class.
+  // Reset only undoes a color set here, an arbitrary value class or a replaced inline color.
   const classes = ` ${getNodeAttribute(source, selectedNode.nodeId, "class") ?? ""}`;
-  const overrides = { text: classes.includes(" text-[#"), bg: classes.includes(" bg-[#") };
+  const isInline = (property: NodeColorProperty) =>
+    getNodeAttribute(source, selectedNode.nodeId, INLINE_COLOR_ATTRIBUTES[property]) !== null;
+  const overrides = {
+    text: classes.includes(" text-[#") || isInline("text"),
+    bg: classes.includes(" bg-[#") || isInline("bg"),
+  };
   const inlineStyles = exists ? getNodeStyle(source, selectedNode.nodeId) : {};
   const link = readPageLinks(source).find((candidate) => candidate.nodeId === selectedNode.nodeId) ?? null;
 
@@ -105,6 +123,7 @@ export default function NodeInspector({ projectId, variant }: NodeInspectorProps
       key={`${selectedNode.pageId}:${selectedNode.nodeId}:${text}`}
       node={selectedNode}
       pageTitle={pageTitle}
+      source={source}
       exists={exists}
       text={text}
       overrides={overrides}
@@ -120,6 +139,7 @@ export default function NodeInspector({ projectId, variant }: NodeInspectorProps
 function NodeInspectorCard({
   node,
   pageTitle,
+  source,
   exists,
   text,
   overrides,
@@ -131,6 +151,8 @@ function NodeInspectorCard({
 }: {
   node: SelectedNode;
   pageTitle: string;
+  /** The page's stamped HTML. */
+  source: string;
   exists: boolean;
   /** Null when the element holds other elements, so its text is not editable here. */
   text: string | null;
@@ -266,6 +288,12 @@ function NodeInspectorCard({
         </p>
       ) : (
         <>
+          <ComponentSection
+            projectId={projectId}
+            node={node}
+            source={source}
+            onBeforeAction={flushPending}
+          />
           {text !== null ? (
             <Section title="Content">
               <textarea
@@ -368,6 +396,145 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="font-medium text-foreground">{title}</h3>
       {children}
     </section>
+  );
+}
+
+const BUTTON_CLASS =
+  "flex h-7 w-full items-center justify-center gap-1.5 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50";
+
+/**
+ * The picked element's link to a component: what to do with the copy it is in,
+ * or the way to make a component from it.
+ */
+function ComponentSection({
+  projectId,
+  node,
+  source,
+  onBeforeAction,
+}: {
+  projectId: string;
+  node: SelectedNode;
+  source: string;
+  /** Saves a control's pending edit, so the action starts from it. */
+  onBeforeAction: () => void;
+}) {
+  const { pageId, nodeId, isSvg } = node;
+  const components = useEditorStore((state) => state.components);
+  const pages = useEditorStore((state) => state.pages);
+  const isVector = pages.find((page) => page.id === pageId)?.deviceType === "vector";
+  // Every scan here is memoized: the panel re-renders while the user drags a color.
+  const copy = useMemo(() => findCopy(source, nodeId), [source, nodeId]);
+  const component = copy && components.find((candidate) => candidate.id.toLowerCase() === copy.componentId);
+  const copyCount = useMemo(
+    () =>
+      copy ? copiesOnPages(pages).filter((candidate) => candidate.componentId === copy.componentId).length : 0,
+    [pages, copy],
+  );
+  // A copy behind its component would push old values back, so it cannot apply.
+  const canApply = useMemo(() => {
+    if (!copy?.partKey || !component || copy.version < component.version) return false;
+    const next = pushPart(component.html, copy.html, copy.partKey);
+    return next !== null && next !== component.html;
+  }, [component, copy]);
+  const holdsCopies = useMemo(() => {
+    const known = new Set(components.map((candidate) => candidate.id.toLowerCase()));
+    return listCopies(getNodeHtml(source, nodeId) ?? "").some((candidate) => known.has(candidate.componentId));
+  }, [components, source, nodeId]);
+  /** Null while the name field is closed. */
+  const [name, setName] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const trimmed = name?.trim() ?? "";
+  const isValid = COMPONENT_NAME_FORMAT.test(trimmed);
+
+  if (component) {
+    const act = (action: (projectId: string) => void) => () => {
+      onBeforeAction();
+      action(projectId);
+    };
+    return (
+      <Section title="Component">
+        <div className="flex items-center gap-1.5 text-foreground">
+          <Component className="h-3 w-3 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate">{component.name}</span>
+          <span className="shrink-0 tabular-nums text-muted-foreground">
+            {copyCount} {copyCount === 1 ? "copy" : "copies"}
+          </span>
+        </div>
+        {component.codePath ? (
+          <p className="truncate font-mono text-[11px] text-muted-foreground">{component.codePath}</p>
+        ) : null}
+        <button
+          type="button"
+          disabled={!canApply || isBusy}
+          data-tip="Give every copy this element's text and style"
+          onClick={async () => {
+            onBeforeAction();
+            setIsBusy(true);
+            await applyPartToAllCopies(projectId);
+            setIsBusy(false);
+          }}
+          className={BUTTON_CLASS}
+        >
+          Apply to all copies
+        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button type="button" disabled={isBusy} onClick={act(resetCopy)} data-tip="Undo this copy's own changes" className={BUTTON_CLASS}>
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+          <button type="button" disabled={isBusy} onClick={act(detachSelectedCopy)} data-tip="Stop following the component" className={BUTTON_CLASS}>
+            <Unlink className="h-3 w-3" />
+            Detach
+          </button>
+        </div>
+      </Section>
+    );
+  }
+
+  if (isVector || isSvg || holdsCopies) return null;
+
+  return (
+    <Section title="Component">
+      {name === null ? (
+        <button type="button" onClick={() => setName("")} className={BUTTON_CLASS}>
+          <Component className="h-3 w-3" />
+          Create component
+        </button>
+      ) : (
+        <>
+          <div className={FIELD_CLASS}>
+            <input
+              autoFocus
+              value={name}
+              disabled={isBusy}
+              maxLength={60}
+              placeholder="Name, then Enter"
+              aria-label="Component name"
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={async (event) => {
+                if (event.key === "Escape") {
+                  // Stops here, or the canvas would also clear the pick.
+                  event.stopPropagation();
+                  setName(null);
+                }
+                if (event.key !== "Enter" || !isValid || isBusy) return;
+                onBeforeAction();
+                setIsBusy(true);
+                await createComponent(projectId, trimmed);
+                setIsBusy(false);
+              }}
+              className="min-w-0 flex-1 bg-transparent text-foreground focus:outline-none disabled:opacity-50"
+            />
+            {isBusy ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" /> : null}
+          </div>
+          {trimmed && !isValid ? (
+            <p className="text-[11px] text-muted-foreground">
+              Use letters, digits, spaces, or _ . / - and start with a letter or digit.
+            </p>
+          ) : null}
+        </>
+      )}
+    </Section>
   );
 }
 

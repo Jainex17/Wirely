@@ -113,8 +113,18 @@ export const MCP_INSTRUCTIONS = [
     "u_fit: 2, u_scale: 1, u_rotation: 0, u_offsetX: 0, u_offsetY: 0, u_originX: 0.5, " +
     "u_originY: 0.5, u_worldWidth: 0, u_worldHeight: 0 }, undefined, 0, 0). Give the element " +
     "a CSS background too: get_page_png has no WebGL and shows only that.",
-  "For a multi-screen flow, call get_design_tokens first and write one nav block that every " +
-    "screen reuses with the same links in the same order.",
+  "For a multi-screen flow, call get_design_tokens and list_components first. Use the components the " +
+    "project has, since set_component with a name it has changes that one on every page. Make each other part that repeats across " +
+    "screens (nav, sidebar, footer, a card) a component with set_component before writing the pages. " +
+    "Then put <div data-wirely-component=\"Nav\"></div> where it goes and Wirely fills it in, which " +
+    "costs far fewer tokens than writing it again. Changing the component updates every copy.",
+  "A copy keeps the text and attributes you or the user changed in it, so mark the current nav link " +
+    "in each page's copy with patch_page: add aria-current=\"page\" to that link, and style " +
+    "[aria-current=page] in the component. Adding, removing, or moving elements inside a copy unlinks " +
+    "it, so change the layout with set_component.",
+  "When you build a design that has component copies in the user's codebase, call list_components. " +
+    "codePath is the file each one matches. Build or reuse one component there per name, and save its " +
+    "path with set_component codePath when it is new.",
   "Never link pages unless the user asks to connect, link, or wire screens, or to make them " +
     "clickable. Linking costs tool calls the user did not ask for. When they ask, call " +
     "get_page_outline on each page for node ids, then link_element once per button, nav item, " +
@@ -650,6 +660,57 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
       },
       required: ["projectId", "tokens"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_components",
+    description:
+      "List a project's components, such as its nav and footer: name, the file in the user's " +
+      "codebase each matches, and how many copies pages hold. With name, return that component's HTML to edit.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: PROJECT_ID,
+        name: { type: "string", description: "Return this component's HTML." },
+      },
+      required: ["projectId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_component",
+    description:
+      "Create a component, or change the one with this name and every copy of it on the project's " +
+      "pages. Send html, or pageId and nodeId to make a new component from an element already on a page. " +
+      "It is one element, and must look right on any page: use inline styles, or a <style> inside the element with " +
+      "class names prefixed by the component's name. Use Tailwind classes only if every page loads " +
+      "Tailwind. To change one, get its HTML from list_components and keep the data-wirely-id " +
+      "attributes, which tie each copy's own changes to the right element. aria-current is left out, since each page sets its own.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: PROJECT_ID,
+        name: { type: "string", description: "Up to 60 characters, like \"Nav\" or \"Pricing card\"." },
+        html: { type: "string", description: "The component's element. Sanitized like any page write." },
+        pageId: { type: "string", description: "The page to take an existing element from, with nodeId." },
+        nodeId: { type: "string", description: "The element to turn into a new component. It becomes the first copy." },
+        codePath: {
+          type: "string",
+          description: "The matching file in the user's codebase, like src/components/Nav.tsx. Empty clears it.",
+        },
+      },
+      required: ["projectId", "name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_component",
+    description: "Delete a component. Its copies stay on their pages as plain elements that no longer update.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: PROJECT_ID, name: { type: "string", description: "The component's name." } },
+      required: ["projectId", "name"],
       additionalProperties: false,
     },
   },

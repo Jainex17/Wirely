@@ -15,9 +15,11 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import AssetsFolder from "@/components/AssetsFolder";
 import CanvasTabs from "@/components/CanvasTabs";
+import ComponentsFolder from "@/components/ComponentsFolder";
 import { PanelToggle } from "@/components/EditorChrome";
 import { FloatingProjectHeader, ProjectHeader } from "@/components/ProjectChrome";
 import LayerTree from "@/components/LayerTree";
+import { useProjectComponents } from "@/hooks/useProjectComponents";
 import { cn } from "@/lib/utils";
 import { ASSET_DRAG_TYPE, parseAssetDrag } from "@/lib/assetDrag";
 import { matchesPageSearch } from "@/lib/pageSearch";
@@ -51,6 +53,7 @@ export default function PagesPanel({
   onToggle,
   footer,
 }: PagesPanelProps) {
+  const components = useProjectComponents(projectId);
   const {
     allPages,
     allPageGroups,
@@ -412,6 +415,7 @@ export default function PagesPanel({
           </>
         )}
       </nav>
+      <ComponentsFolder projectId={projectId} status={components.status} copyCounts={components.copyCounts} />
       <AssetsFolder projectId={projectId} />
       {footer}
     </aside>

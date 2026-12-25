@@ -16,6 +16,7 @@
  * Hover styles, media queries, and animations are page rules, not resolved
  * values, so a frozen element keeps how it looks at rest and loses those.
  */
+import { COMPONENT_ATTRIBUTE, PART_ATTRIBUTE } from "@/lib/components";
 import { findNodeSpan, NODE_ID_ATTRIBUTE, stampNodeIds } from "@/lib/pageNodes";
 
 // Inherited properties a page usually sets on <body>, which the moved element
@@ -401,10 +402,13 @@ const freezeDeclarations = (rendered: Element, isRoot: boolean) => {
 /**
  * The element `nodeId` from `html` as markup that renders the same on any
  * page, its own look written inline and its ids removed so the page it lands
- * on gives it new ones. `rendered` is the page as the canvas drew it, where
- * each element is found by its id. Null when the element is not on the page.
+ * on gives it new ones, unless `keepIds`. Component copies inside it stay as
+ * they are: they carry their own look, and inline styles would read as changes
+ * the user made to them. `rendered` is the
+ * page as the canvas drew it, where each element is found by its id. Null when
+ * the element is not on the page.
  */
-export const freezeElement = (html: string, nodeId: string, rendered: ParentNode) => {
+export const freezeElement = (html: string, nodeId: string, rendered: ParentNode, keepIds = false) => {
   const source = stampNodeIds(html);
   const span = findNodeSpan(source, nodeId);
   if (!span) return null;
@@ -415,19 +419,32 @@ export const freezeElement = (html: string, nodeId: string, rendered: ParentNode
   if (!root) return null;
 
   const elements = [root, ...Array.from(root.querySelectorAll(`[${NODE_ID_ATTRIBUTE}]`))];
+  root.removeAttribute(COMPONENT_ATTRIBUTE);
+  const isInCopy = (element: Element) => element.closest(`[${COMPONENT_ATTRIBUTE}]`) !== null;
   // Read every style before writing any, since a write could change a later read.
   const frozen = elements.map((element) => {
+    if (isInCopy(element)) return null;
     const id = element.getAttribute(NODE_ID_ATTRIBUTE);
     const match = id ? rendered.querySelector(`[${NODE_ID_ATTRIBUTE}="${CSS.escape(id)}"]`) : null;
-    return match
-      ? { element, declarations: freezeDeclarations(match, element === root), keepsClasses: drawsPseudoContent(match) }
-      : null;
+    if (!match) return null;
+    const declarations = freezeDeclarations(match, element === root);
+    // The canvas draws links without their href. With it back, the browser
+    // would underline them and turn them blue unless they say otherwise.
+    if (element.localName === "a" && element.hasAttribute("href")) {
+      const style = getComputedStyle(match);
+      declarations.color = style.color;
+      declarations["text-decoration-line"] = style.textDecorationLine;
+    }
+    return { element, declarations, keepsClasses: drawsPseudoContent(match) };
   });
   for (const entry of frozen) {
     if (!entry) continue;
     entry.element.setAttribute("style", serializeDeclarations(entry.declarations));
     if (!entry.keepsClasses) entry.element.removeAttribute("class");
   }
-  for (const element of elements) element.removeAttribute(NODE_ID_ATTRIBUTE);
+  for (const element of elements) {
+    if (!keepIds) element.removeAttribute(NODE_ID_ATTRIBUTE);
+    if (!isInCopy(element)) element.removeAttribute(PART_ATTRIBUTE);
+  }
   return root.outerHTML;
 };

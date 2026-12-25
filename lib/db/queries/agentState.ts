@@ -7,10 +7,9 @@ import {
   projectAgentState,
   projectMemory,
   projectPageAgentBaselines,
-  projectPages,
   projects,
 } from "@/lib/db/schema";
-import { applyDesignTokens, type DesignTokens } from "@/lib/designTokens";
+import type { DesignTokens } from "@/lib/designTokens";
 import { logger } from "@/lib/logger";
 import { type MemoryParseResult, mergeMemoryUpdate, type ProjectMemory } from "@/lib/projectMemory";
 
@@ -30,38 +29,13 @@ export const getDesignTokens = async (projectId: string): Promise<DesignTokens |
   }
 };
 
-/**
- * Saves the tokens and rewrites every page's tokens block to match. Each
- * rewritten page gets a new `updatedAt`, so an open editor picks it up on its
- * next poll. Callers check ownership. Returns how many pages changed.
- */
-export const setDesignTokens = async (projectId: string, tokens: DesignTokens) => {
-  const db = getDb();
-  const stored = Object.keys(tokens).length > 0 ? tokens : null;
-  await db
+/** Stores the tokens. `setDesignTokens` in `lib/projectPages.ts` also writes them into the pages. Callers check ownership. */
+export const storeDesignTokens = async (projectId: string, tokens: DesignTokens) => {
+  const designTokens = Object.keys(tokens).length > 0 ? tokens : null;
+  await getDb()
     .insert(projectAgentState)
-    .values({ projectId, designTokens: stored })
-    .onConflictDoUpdate({ target: projectAgentState.projectId, set: { designTokens: stored } });
-
-  const pages = await db
-    .select({ id: projectPages.id, htmlContent: projectPages.htmlContent })
-    .from(projectPages)
-    .where(eq(projectPages.projectId, projectId));
-  let changed = 0;
-  for (const page of pages) {
-    const html = applyDesignTokens(page.htmlContent, stored);
-    if (html === page.htmlContent) continue;
-    await db
-      .update(projectPages)
-      .set({ htmlContent: html, updatedAt: new Date() })
-      .where(eq(projectPages.id, page.id));
-    changed += 1;
-  }
-  // Home caches a project's thumbnail by this timestamp.
-  if (changed > 0) {
-    await db.update(projects).set({ updatedAt: new Date() }).where(eq(projects.id, projectId));
-  }
-  return changed;
+    .values({ projectId, designTokens })
+    .onConflictDoUpdate({ target: projectAgentState.projectId, set: { designTokens } });
 };
 
 /** The project's context and rules, empty when it has none. Callers check ownership. */

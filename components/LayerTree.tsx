@@ -3,6 +3,7 @@
 import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
+  Component,
   Frame,
   Image as ImageIcon,
   MousePointerClick,
@@ -21,6 +22,8 @@ import {
   setNodeHidden,
 } from "@/lib/pageTree";
 import { ASSET_DRAG_TYPE, parseAssetDrag } from "@/lib/assetDrag";
+import { listCopies } from "@/lib/components";
+import { stampNodeIds } from "@/lib/pageNodes";
 import { cn } from "@/lib/utils";
 import { commitPageEdit, insertAsset, moveElement } from "@/store/pageEdits";
 import { useEditorStore } from "@/store/useEditorStore";
@@ -61,6 +64,13 @@ export default function LayerTree({
 }) {
   const selectedNode = useEditorStore((state) => state.selectedNode);
   const layers = useMemo(() => (html ? buildLayerTree(html) : []), [html]);
+  const components = useEditorStore((state) => state.components);
+  // Stamped like the layers, so the roots' ids match theirs.
+  const copies = useMemo(() => listCopies(stampNodeIds(html)), [html]);
+  const componentNames = useMemo(() => {
+    const names = new Map(components.map((component) => [component.id.toLowerCase(), component.name]));
+    return new Map(copies.map((copy) => [copy.rootId, names.get(copy.componentId)]));
+  }, [components, copies]);
   // Rows that are open. Every other row is closed, so the tree shows only the
   // top-level layers until something is picked or the user opens a row.
   const [openById, setOpenById] = useState<Record<string, boolean>>({});
@@ -129,7 +139,8 @@ export default function LayerTree({
   return (
     <div role="group">
       {rows.map(({ layer, depth }) => {
-        const Icon = KIND_ICONS[layer.kind];
+        const componentName = componentNames.get(layer.id);
+        const Icon = componentName ? Component : KIND_ICONS[layer.kind];
         const isSelected = layer.id === selectedId;
         const dropHere = drop?.id === layer.id ? drop.position : null;
         return (
@@ -217,7 +228,7 @@ export default function LayerTree({
               <span className="w-4 shrink-0" />
             )}
             <Icon className={cn("h-3.5 w-3.5 shrink-0", isSelected && "text-primary")} />
-            <span className="min-w-0 flex-1 truncate">{layer.label}</span>
+            <span className="min-w-0 flex-1 truncate">{componentName ?? layer.label}</span>
             <button
               type="button"
               aria-label={layer.hidden ? "Show layer" : "Hide layer"}

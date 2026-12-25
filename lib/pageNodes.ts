@@ -137,7 +137,7 @@ const forEachVisibleElement = (html: string, visit: (tag: Tag) => void) => {
 };
 
 // FNV-1a. It only has to spread ids apart, not resist anyone.
-const hashString = (value: string, seed = 0x811c9dc5) => {
+export const hashString = (value: string, seed = 0x811c9dc5) => {
   let hash = seed;
   for (let index = 0; index < value.length; index += 1) {
     hash ^= value.charCodeAt(index);
@@ -388,11 +388,17 @@ export const setNodeText = (html: string, nodeId: string, text: string) => {
 
 export type NodeColorProperty = "text" | "bg";
 
+/** Hold an element's own inline color while one set in the inspector replaces it. */
+export const INLINE_COLOR_ATTRIBUTES = {
+  text: "data-wirely-inline-text",
+  bg: "data-wirely-inline-bg",
+} as const satisfies Record<NodeColorProperty, string>;
+
 const TAILWIND_COLOR_NAMES =
   "slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 
 // Unprefixed color utilities only: `hover:text-white` and `text-lg` stay.
-const colorClassPattern = (property: NodeColorProperty) =>
+export const colorClassPattern = (property: NodeColorProperty) =>
   new RegExp(
     `^${property}-(?:(?:${TAILWIND_COLOR_NAMES})-\\d{2,3}|white|black|transparent|current|inherit|\\[(?:#|rgb|hsl|oklch|color)[^\\]]*\\])(?:\\/\\S+)?$`,
   );
@@ -414,6 +420,27 @@ export const setNodeColor = (
   const span = findNodeSpan(html, nodeId);
   if (!span) return null;
 
+  // An inline color would win over the class, so it is set inline too, last,
+  // which leaves an image in a `background` shorthand alone. The value it had
+  // is kept on the element for the way back.
+  const inline = splitDeclarations(unescapeAttribute(getNodeAttribute(html, nodeId, "style") ?? ""));
+  const name = property === "text" ? "color" : "background-color";
+  const rest = inline.filter((declaration) => declarationName(declaration) !== name);
+  const original = getNodeAttribute(html, nodeId, INLINE_COLOR_ATTRIBUTES[property]);
+  if (color === null && original !== null) {
+    const value = unescapeAttribute(original);
+    const restored = [...rest, ...(value ? [`${name}: ${value}`] : [])].join("; ");
+    const next = setNodeAttribute(html, nodeId, "style", restored);
+    return next && removeNodeAttribute(next, nodeId, INLINE_COLOR_ATTRIBUTES[property]);
+  }
+  if (color !== null && inline.some((declaration) => [name, name.split("-")[0]].includes(declarationName(declaration)))) {
+    const current = inline.findLast((declaration) => declarationName(declaration) === name) ?? "";
+    const next = setNodeAttribute(html, nodeId, "style", [...rest, `${name}: ${color.toLowerCase()}`].join("; "));
+    return next === null || original !== null
+      ? next
+      : setNodeAttribute(next, nodeId, INLINE_COLOR_ATTRIBUTES[property], current.slice(current.indexOf(":") + 1).trim());
+  }
+
   const openTag = html.slice(span.start, span.openEnd);
   const classMatch = /\sclass\s*=\s*("([^"]*)"|'([^']*)')/i.exec(openTag);
   if (!classMatch && color === null) return html;
@@ -432,7 +459,7 @@ export const setNodeColor = (
   return html.slice(0, span.start) + nextOpenTag + html.slice(span.openEnd);
 };
 
-const escapeAttribute = (value: string) =>
+export const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
 /** Sets one attribute on the element's opening tag, adding it when missing. Null when the element is gone. */
@@ -532,16 +559,16 @@ export const NODE_STYLE_PROPERTIES = {
 
 export type NodeStyleProperty = keyof typeof NODE_STYLE_PROPERTIES;
 
-const unescapeAttribute = (value: string) =>
+export const unescapeAttribute = (value: string) =>
   value
-    .replace(/&quot;/g, '"')
-    .replace(/&#0*39;/g, "'")
+    .replace(/&(?:quot|#0*34|#x0*22);/gi, '"')
+    .replace(/&(?:apos|#0*39|#x0*27);/gi, "'")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
 
 /** Splits a style attribute on the semicolons that end declarations, not those inside url() or quotes. */
-const splitDeclarations = (style: string) => {
+export const splitDeclarations = (style: string) => {
   const declarations: string[] = [];
   let depth = 0;
   let quote = "";
@@ -565,7 +592,7 @@ const splitDeclarations = (style: string) => {
   return declarations.map((declaration) => declaration.trim()).filter(Boolean);
 };
 
-const declarationName = (declaration: string) =>
+export const declarationName = (declaration: string) =>
   declaration.slice(0, declaration.indexOf(":")).trim().toLowerCase();
 
 /** The inline values the inspector set on the element, by property. */

@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
-import { getDesignTokens, setDesignTokens } from "@/lib/db/queries/agentState";
+import { getDesignTokens } from "@/lib/db/queries/agentState";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { parseDesignTokens } from "@/lib/designTokens";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
+import { setDesignTokens } from "@/lib/projectPages";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 interface RouteContext {
   params: Promise<{ projectId: string }>;

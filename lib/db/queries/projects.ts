@@ -1,9 +1,12 @@
 import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
+import { getComponentsStamp, getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
 import { readProjectTabRows, resolveNewPageTab, writePageTab } from "@/lib/db/queries/tabs";
-import { applyDesignTokens } from "@/lib/designTokens";
+import { COMPONENT_ATTRIBUTE, syncComponents } from "@/lib/components";
+import { applyDesignTokens, type DesignTokens } from "@/lib/designTokens";
+import { takeChangeBatch } from "@/lib/pageChanges";
 import { resolvePageTabs } from "@/lib/projectTabs";
 import {
   conversationMessages,
@@ -13,7 +16,7 @@ import {
   type ConversationRole,
   type ProjectStatus,
 } from "@/lib/db/schema";
-import type { PageDeviceType } from "@/lib/types";
+import { PAGE_HTML_MAX_CHARS, type PageDeviceType } from "@/lib/types";
 
 /**
  * Creates a project with its conversation and one empty HTML page. Its design
@@ -279,7 +282,7 @@ export const listProjectPageChangesForUser = async ({
   const db = getDb();
   // The editor polls this every few seconds, so the ownership check shares the
   // round trip with the reads and a failed check drops what they returned.
-  const [project, idRows, changed, arrangement, tabRows] = await Promise.all([
+  const [project, idRows, changed, arrangement, tabRows, componentsStamp] = await Promise.all([
     getProjectForUser(projectId, userId),
     db
       .select({ id: projectPages.id })
@@ -292,23 +295,61 @@ export const listProjectPageChangesForUser = async ({
         title: projectPages.title,
         htmlContent: projectPages.htmlContent,
         deviceType: projectPages.deviceType,
+        updatedAt: projectPages.updatedAt,
       })
       .from(projectPages)
       .where(and(eq(projectPages.projectId, projectId), gt(projectPages.updatedAt, since)))
       .orderBy(asc(projectPages.sortOrder)),
     getCanvasArrangement(projectId, since),
     readProjectTabRows(db, projectId),
+    getComponentsStamp(projectId),
   ]);
   if (!project) return null;
 
   const pageIds = idRows.map((row) => row.id);
+  const { batch, resumeFrom } = takeChangeBatch(changed);
   return {
     projectTitle: project.title,
     pageIds,
-    changed,
+    changed: batch,
+    resumeFrom,
     arrangement,
+    componentsStamp,
     ...resolvePageTabs({ projectId, ...tabRows, pageIds }),
   };
+};
+
+/**
+ * The HTML to store for a page: component copies brought up to date and the
+ * project's tokens applied. Every page write goes through it, whoever wrote the
+ * HTML, so an editor saving a page it loaded before a component changed, or a
+ * restored version, cannot bring the old component back.
+ */
+export const finishPageHtml = async (projectId: string, html: string, tokens?: DesignTokens | null) => {
+  const [components, currentTokens] = await Promise.all([
+    getReferencedComponents(projectId, html),
+    tokens === undefined ? getDesignTokens(projectId) : tokens,
+  ]);
+  return applyDesignTokens(syncComponents(html, components, PAGE_HTML_MAX_CHARS), currentTokens);
+};
+
+/**
+ * Finishes a page again right after it was written. A component changed between
+ * reading it and writing the page has already gone through the project's pages,
+ * so nothing else would bring this one up to date.
+ */
+const settlePage = async <Page extends { id: string; projectId: string; htmlContent: string }>(page: Page) => {
+  if (!page.htmlContent.includes(COMPONENT_ATTRIBUTE)) return page;
+  const html = await finishPageHtml(page.projectId, page.htmlContent);
+  if (html === page.htmlContent) return page;
+  const [settled] = await getDb()
+    .update(projectPages)
+    .set({ htmlContent: html, updatedAt: new Date() })
+    .where(and(eq(projectPages.id, page.id), eq(projectPages.htmlContent, page.htmlContent)))
+    .returning({ htmlContent: projectPages.htmlContent });
+  if (!settled) return page;
+  await touchProjectUpdatedAt(page.projectId);
+  return { ...page, htmlContent: settled.htmlContent };
 };
 
 const isForeignKeyViolation = (error: unknown) => {
@@ -353,7 +394,7 @@ export const createProjectPageForUser = async ({
       projectId,
       title,
       sortOrder: (lastPage?.sortOrder ?? -1) + 1,
-      htmlContent: applyDesignTokens(htmlContent ?? "", await getDesignTokens(projectId)),
+      htmlContent: await finishPageHtml(projectId, htmlContent ?? ""),
       ...(deviceType ? { deviceType } : {}),
     })
     .returning();
@@ -369,7 +410,7 @@ export const createProjectPageForUser = async ({
     });
   }
   await touchProjectUpdatedAt(projectId);
-  return created;
+  return settlePage(created);
 };
 
 export const updateProjectPageForUser = async ({
@@ -397,10 +438,9 @@ export const updateProjectPageForUser = async ({
   const project = await getProjectForUser(projectId, userId);
   if (!project) return null;
 
-  // Every write carries the project's current tokens, whoever wrote the HTML.
   const html =
     htmlContent !== undefined
-      ? applyDesignTokens(htmlContent, await getDesignTokens(projectId))
+      ? await finishPageHtml(projectId, htmlContent)
       : undefined;
   if (html !== undefined) {
     await snapshotPageBeforeWrite({ projectId, pageId, nextHtml: html, force: forceSnapshot });
@@ -427,7 +467,7 @@ export const updateProjectPageForUser = async ({
 
   if (!updated) return null;
   await touchProjectUpdatedAt(projectId);
-  return updated;
+  return html === undefined ? updated : settlePage(updated);
 };
 
 /**
@@ -452,13 +492,15 @@ export const updateProjectPagesHtmlForUser = async ({
   if (!project) return "not_found" as const;
 
   const tokens = await getDesignTokens(projectId);
-  const writes = pages.map(({ pageId, htmlContent, expectedHtmlContent }) => ({
-    pageId,
-    html: applyDesignTokens(htmlContent, tokens),
-    // The editor holds the HTML it last sent, while the row holds that HTML
-    // with the tokens applied, so either one means nothing changed since.
-    expected: [...new Set([expectedHtmlContent, applyDesignTokens(expectedHtmlContent, tokens)])],
-  }));
+  const writes = await Promise.all(
+    pages.map(async ({ pageId, htmlContent, expectedHtmlContent }) => ({
+      pageId,
+      html: await finishPageHtml(projectId, htmlContent, tokens),
+      // The editor holds the HTML it last sent, while the row holds that HTML
+      // finished, so either one means nothing changed since.
+      expected: [...new Set([expectedHtmlContent, await finishPageHtml(projectId, expectedHtmlContent, tokens)])],
+    })),
+  );
   // Version snapshots sit outside the transaction. One left behind by a
   // failed write holds HTML the page still has, which is harmless.
   for (const { pageId, html } of writes) {
@@ -491,7 +533,7 @@ export const updateProjectPagesHtmlForUser = async ({
 
   if (!updated) return failure;
   await touchProjectUpdatedAt(projectId);
-  return updated;
+  return Promise.all(updated.map(settlePage));
 };
 
 export const deleteProjectPageForUser = async ({

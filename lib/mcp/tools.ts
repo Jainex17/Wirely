@@ -22,6 +22,21 @@ import {
   updateProjectPageForUser,
 } from "@/lib/db/queries/projects";
 import { assetPath } from "@/lib/assetPaths";
+import {
+  describeComponentWrite,
+  dropPartKeys,
+  findCopy,
+  listCopies,
+  MAX_COMPONENT_CHARS,
+  renderFirstCopy,
+  replaceNode,
+} from "@/lib/components";
+import {
+  deleteProjectComponent,
+  getProjectComponent,
+  listProjectComponents,
+} from "@/lib/db/queries/components";
+import { saveProjectComponent, setDesignTokens } from "@/lib/projectPages";
 import { getAssetData, listProjectAssetsForUser } from "@/lib/db/queries/assets";
 import { createAssetUploadPath, inlineAssets } from "@/lib/projectAssets";
 import {
@@ -33,7 +48,6 @@ import {
   setAgentBaseline,
   updateCanvasArrangement,
   updateProjectMemory,
-  setDesignTokens,
 } from "@/lib/db/queries/agentState";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
 import {
@@ -101,9 +115,15 @@ const DEVICE_TYPES = ["desktop", "mobile", "vector"] as const;
 const prepareHtml = (html: string, deviceType: string | undefined) =>
   sanitizeIframeHtml(deviceType === "vector" ? prepareArtboardHtml(html) : html);
 
-/** Appends the write diagnostics, when there are any, to a success line. */
-const withWriteNotes = (summary: string, sentHtml: string, storedHtml: string) => {
-  const notes = describeWrite(sentHtml, storedHtml);
+/**
+ * Appends the write diagnostics, when there are any, to a success line.
+ * `cleanHtml` is what the sanitizer left and `storedHtml` what the page holds
+ * after its component copies were filled in.
+ */
+const withWriteNotes = (summary: string, sentHtml: string, cleanHtml: string, storedHtml: string) => {
+  const notes = [describeWrite(sentHtml, cleanHtml), describeComponentWrite(cleanHtml, storedHtml)]
+    .filter(Boolean)
+    .join("\n");
   return succeed(notes ? `${summary}\n${notes}` : summary);
 };
 
@@ -347,6 +367,7 @@ const addPage: ToolHandler = async (userId, args) => {
       `${parsed.data.tab ? ` on tab "${parsed.data.tab}"` : ""}.`,
     sentHtml,
     html,
+    page.htmlContent,
   );
 };
 
@@ -386,7 +407,7 @@ const updatePage: ToolHandler = async (userId, args) => {
   const summary = `Updated page "${updated.title}".`;
   return html === undefined || parsed.data.html === undefined
     ? succeed(summary)
-    : withWriteNotes(summary, parsed.data.html, html);
+    : withWriteNotes(summary, parsed.data.html, html, updated.htmlContent);
 };
 
 const patchPage: ToolHandler = async (userId, args) => {
@@ -437,7 +458,7 @@ const patchPage: ToolHandler = async (userId, args) => {
     });
     if (updated) {
       await setAgentBaseline(updated.id, updated.htmlContent, page.htmlContent);
-      return withWriteNotes(`Patched page "${updated.title}".`, patch.html, html);
+      return withWriteNotes(`Patched page "${updated.title}".`, patch.html, html, updated.htmlContent);
     }
   }
 
@@ -673,8 +694,11 @@ const editElement: ToolHandler = async (userId, args) => {
         show: `Showed ${nodeId}`,
         insert: `Inserted new content ${position} ${nodeId}`,
       }[action];
+      const notes = describeComponentWrite(html, updated.htmlContent);
       return succeed(
-        `${done} on "${updated.title}".` + (result.newId ? ` The new element's id is ${result.newId}.` : ""),
+        `${done} on "${updated.title}".` +
+          (result.newId ? ` The new element's id is ${result.newId}.` : "") +
+          (notes ? `\n${notes}` : ""),
       );
     }
   }
@@ -1201,7 +1225,183 @@ const listLinks: ToolHandler = async (userId, args, origin) => {
   return succeed(`${lines.join("\n")}\nPlay link: ${playLink(origin, parsed.data.projectId)}`);
 };
 
+const COMPONENTS_UNAVAILABLE = "Components are not set up on this Wirely server yet.";
+
+const listComponents: ToolHandler = async (userId, args) => {
+  const parsed = z
+    .object({ projectId: z.string().trim().min(1), name: z.string().trim().min(1).optional() })
+    .safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+
+  const project = await getProjectForUser(parsed.data.projectId, userId);
+  if (!project) return fail("Project not found. Use list_projects for valid ids.");
+
+  try {
+    const components = await listProjectComponents(project.id);
+    const { name } = parsed.data;
+    if (name) {
+      const component = components.find((candidate) => candidate.name.toLowerCase() === name.toLowerCase());
+      if (!component) return fail(`There is no component named "${name}". Call list_components without a name.`);
+      return {
+        content: [
+          text(
+            `"${component.name}"${component.codePath ? ` · matches ${component.codePath}` : ""}. To change it, send ` +
+              "this HTML back to set_component and keep each data-wirely-id on the element it is on.",
+          ),
+          text(component.html),
+        ],
+      };
+    }
+    if (components.length === 0) return succeed(`"${project.title}" has no components yet. Make one with set_component.`);
+    const copies = (await listProjectPagesForUser({ projectId: project.id, userId })).flatMap((page) =>
+      listCopies(page.htmlContent),
+    );
+    return succeed(
+      JSON.stringify(
+        components.map((component) => ({
+          name: component.name,
+          codePath: component.codePath,
+          copies: copies.filter((copy) => copy.componentId === component.id).length,
+        })),
+      ),
+    );
+  } catch (error) {
+    if (isMissingRelationError(error)) return fail(COMPONENTS_UNAVAILABLE);
+    throw error;
+  }
+};
+
+const setComponent: ToolHandler = async (userId, args) => {
+  const parsed = z
+    .object({
+      projectId: z.string().trim().min(1),
+      name: z.string().trim().min(1),
+      // Room for the ids list_components returns it with.
+      html: z.string().min(1).max(MAX_COMPONENT_CHARS * 4).optional(),
+      pageId: z.string().trim().min(1).optional(),
+      nodeId: z.string().trim().min(1).max(16).optional(),
+      codePath: z.string().trim().max(300).optional(),
+    })
+    .refine((data) => (data.pageId === undefined) === (data.nodeId === undefined), {
+      message: "Send pageId and nodeId together.",
+    })
+    .refine((data) => data.html === undefined || data.pageId === undefined, {
+      message: "Send html, or pageId and nodeId, not both.",
+    })
+    .refine((data) => data.html !== undefined || data.pageId !== undefined || data.codePath !== undefined, {
+      message: "Send html, pageId and nodeId, or codePath.",
+    })
+    .safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+  const { name, pageId, nodeId, codePath } = parsed.data;
+
+  const project = await getProjectForUser(parsed.data.projectId, userId);
+  if (!project) return fail("Project not found. Use list_projects for valid ids.");
+  const owner = { projectId: project.id, userId };
+
+  let html = parsed.data.html;
+  let element: string | null = null;
+  if (pageId && nodeId) {
+    const page = await getProjectPageForUser({ ...owner, pageId });
+    if (!page) return fail("Page not found. Use list_pages for valid ids.");
+    const nodeHtml = getNodeHtml(page.htmlContent, nodeId);
+    if (!nodeHtml) return fail(`Element ${nodeId} is not on "${page.title}". Call get_page_outline for current ids.`);
+    if (findCopy(page.htmlContent, nodeId) || listCopies(nodeHtml).length > 0) {
+      return fail("This element is a component copy, or is inside one or holds one. Components cannot be nested.");
+    }
+    element = nodeHtml;
+    html = dropPartKeys(nodeHtml);
+  }
+
+  let saved: Awaited<ReturnType<typeof saveProjectComponent>>;
+  try {
+    saved = await saveProjectComponent(project.id, {
+      name,
+      html,
+      codePath: codePath === undefined ? undefined : codePath || null,
+      createOnly: pageId !== undefined,
+    });
+  } catch (error) {
+    if (isMissingRelationError(error)) return fail(COMPONENTS_UNAVAILABLE);
+    throw error;
+  }
+  if (!saved.ok) return fail(saved.error);
+  const { component } = saved;
+
+  // The element the component was made from becomes its first copy.
+  let isLinked = !(pageId && nodeId);
+  for (let attempt = 0; pageId && nodeId && !isLinked && attempt < PATCH_ATTEMPTS; attempt += 1) {
+    const page = await getProjectPageForUser({ ...owner, pageId });
+    if (!page || getNodeHtml(page.htmlContent, nodeId) !== element) break;
+    const updated = await updateProjectPageForUser({
+      ...owner,
+      pageId,
+      htmlContent: replaceNode(page.htmlContent, nodeId, renderFirstCopy(component, html ?? "")) ?? undefined,
+      expectedHtmlContent: page.htmlContent,
+    });
+    if (!updated) continue;
+    await setAgentBaseline(updated.id, updated.htmlContent, page.htmlContent);
+    isLinked = true;
+  }
+
+  const notes = [
+    `${saved.created ? "Created" : "Saved"} component "${component.name}".` +
+      (saved.pages.length > 0 ? ` Updated its copies on ${saved.pages.length} page(s).` : ""),
+    ...(saved.created ? [`Put it on a page with <div data-wirely-component="${component.name}"></div>.`] : []),
+    ...(isLinked ? [] : ["The element changed while saving, so it is not linked. Replace it with the placeholder."]),
+    ...(saved.removedParts > 0
+      ? [
+          `${saved.removedParts} element(s) of the old version are gone, along with any text or attributes copies had ` +
+            "changed on them. Check the pages that use it.",
+        ]
+      : []),
+    ...(saved.stale.length > 0
+      ? [
+          `Not updated: ${saved.stale.join(", ")}. The page kept changing or would pass the size limit. ` +
+            "Call set_component again with the same html, or make the page smaller.",
+        ]
+      : []),
+    ...(saved.unlinked.length > 0
+      ? [
+          `Unlinked a copy on ${saved.unlinked.join(", ")}: it has text of its own that the new version has no place for. ` +
+            "It keeps its old markup. Replace it with the placeholder and set that text again to link it.",
+        ]
+      : []),
+    ...(element && /\sclass\s*=/i.test(element)
+      ? [
+          "It uses classes. If they come from this page's own <style>, copies on other pages will look unstyled: " +
+            "get its html with list_components and send it back with a <style> inside the element.",
+        ]
+      : []),
+    describeWrite(`<html><body>${html ?? ""}</body></html>`, `<html><body>${component.html}</body></html>`),
+  ];
+  return succeed(notes.filter(Boolean).join("\n"));
+};
+
+const deleteComponent: ToolHandler = async (userId, args) => {
+  const parsed = z
+    .object({ projectId: z.string().trim().min(1), name: z.string().trim().min(1) })
+    .safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+
+  const project = await getProjectForUser(parsed.data.projectId, userId);
+  if (!project) return fail("Project not found. Use list_projects for valid ids.");
+  try {
+    const component = await getProjectComponent(project.id, { name: parsed.data.name });
+    if (!component || !(await deleteProjectComponent(project.id, component.id))) {
+      return fail(`There is no component named "${parsed.data.name}". Call list_components for the names.`);
+    }
+    return succeed(`Deleted component "${component.name}". Its copies stay on their pages as plain elements.`);
+  } catch (error) {
+    if (isMissingRelationError(error)) return fail(COMPONENTS_UNAVAILABLE);
+    throw error;
+  }
+};
+
 const TOOL_HANDLERS: Record<string, ToolHandler> = {
+  list_components: listComponents,
+  set_component: setComponent,
+  delete_component: deleteComponent,
   list_projects: listProjects,
   create_project: createProjectHandler,
   list_pages: listPages,

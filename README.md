@@ -62,6 +62,9 @@ are on the [setup page](https://www.wirely.site/docs).
 - **Work with layers.** Each page in the pages panel opens into its layers for hiding, nesting,
   duplicating, and deleting. Frame, square, circle, and text tools add new elements. Cmd+Z undoes
   it all.
+- **Reuse components.** Turn a nav, footer, or card into a component, or ask your agent to, and put
+  copies on any page. Changing it updates every copy and keeps the text, links, and styles you
+  changed in one. A component can name the file it matches in your codebase.
 - **Send a pick to your agent.** Copy a link to one element or a whole page, and paste it into
   your agent with what to change. The agent edits only that element.
 - **Hand your edits back.** Your agent can read a page's layers, rearrange them by id, and ask

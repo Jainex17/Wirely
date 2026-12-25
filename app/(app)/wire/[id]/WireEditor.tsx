@@ -193,6 +193,7 @@ export default function WireEditor({
         const payload = (await response.json()) as ServerPageChanges & {
           cursor: string;
           projectTitle: string;
+          componentsStamp: string;
         };
         // A poll that overlapped a save may carry the page from before it, and
         // applying that would undo the edit. Keep the old cursor then, so the
@@ -207,6 +208,7 @@ export default function WireEditor({
         }
         if (payload.changed.length > 0) lastChangeAt = Date.now();
         applyServerPageChanges(payload);
+        useEditorStore.getState().setComponentsStamp(payload.componentsStamp);
         // After the pages, so an arrangement can place a page the agent just added.
         if (payload.arrangement) applyCanvasArrangement(payload.arrangement);
       } catch {
