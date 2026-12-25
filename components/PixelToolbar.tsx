@@ -22,8 +22,8 @@ const STARTER_COLORS = [
 ];
 
 /**
- * The pixel tools and colors, above the canvas toolbar while the pen is on a
- * sprite. Memoized because the canvas re-renders on every pan frame.
+ * The pixel tools and colors, at the top of the canvas while the pen is on a
+ * sprite, where they do not cover a frame fitted to the view. Memoized because the canvas re-renders on every pan frame.
  */
 export default memo(function PixelToolbar({ html }: { html: string }) {
   const { tool, color, setTool, setColor } = usePixelTool();
@@ -34,7 +34,7 @@ export default memo(function PixelToolbar({ html }: { html: string }) {
     <div
       role="toolbar"
       aria-label="Pixel art"
-      className="absolute bottom-16 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-sidebar p-1 shadow-xl"
+      className="absolute top-3 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-sidebar p-1 shadow-xl"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >

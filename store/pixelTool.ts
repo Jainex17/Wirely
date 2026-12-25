@@ -10,7 +10,7 @@ interface PixelToolState {
   setColor: (color: string) => void;
 }
 
-/** What the pen draws on a sprite. Shared by the bar above the canvas tools and the layer on the frame. */
+/** What the pen draws on a sprite. Shared by the bar over the canvas and the layer on the frame. */
 export const usePixelTool = create<PixelToolState>((set) => ({
   tool: "pencil",
   color: "#1a1c2c",
