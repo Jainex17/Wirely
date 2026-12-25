@@ -103,7 +103,7 @@ function AgentStatus({ projectId }: { projectId: string }) {
         {isListening
           ? "Your agent is listening"
           : isWorking
-            ? "Your agent has your comments"
+            ? "With your agent"
             : "No agent is listening"}
       </span>
       {isListening ? null : (
