@@ -79,7 +79,9 @@ export default function CanvasDocsPage() {
       <p>
         Press C and click any element to pin a comment. Send a review link so other people can
         pin comments too. They sign in to Wirely to open it. Ask your agent to fix the comments
-        on a project, and it reads and resolves each one.
+        on a project, and it reads each one, makes the change, and resolves yours. Comments from
+        other people stay open until you click Resolve, send them to your agent, or ask it to
+        resolve them.
       </p>
       <p>
         To stay on the canvas, ask your agent to wait for your feedback, or press{" "}

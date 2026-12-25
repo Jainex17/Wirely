@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { isMissingRelationError } from "@/lib/db/missingRelation";
 import {
   projectComments,
   projectPages,
@@ -127,6 +128,24 @@ export const listProjectCommentsWithPages = async (projectId: string, db: Pick<R
     pageTitle,
     deviceType,
   }));
+};
+
+/** Open comments on a page by anyone but the owner. None before the comments migration runs. */
+export const countOpenReviewerComments = async (pageId: string, ownerUserId: string) => {
+  const db = getDb();
+  try {
+    return await db.$count(
+      projectComments,
+      and(
+        eq(projectComments.pageId, pageId),
+        ne(projectComments.authorUserId, ownerUserId),
+        isNull(projectComments.resolvedAt),
+      ),
+    );
+  } catch (error) {
+    if (isMissingRelationError(error)) return 0;
+    throw error;
+  }
 };
 
 /** Adds a comment. Null when the page is not in the project. */

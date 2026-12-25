@@ -43,8 +43,9 @@ export default function CommentsForYourAgentPost() {
         </li>
         <li>Makes the change on the page.</li>
         <li>
-          Calls <code>resolve_comment</code> to mark the comment done, and its pin leaves the
-          canvas.
+          Calls <code>resolve_comment</code> to mark your comment done, and its pin leaves the
+          canvas. A comment from someone else stays open until you resolve it, send it to the
+          agent, or ask the agent to resolve it.
         </li>
       </ol>
       <p>

@@ -81,14 +81,32 @@ export interface ProjectComment {
 export type CommentAgentStatus = "queued" | "delivered";
 
 /**
+ * Whether an agent may resolve a comment. The owner's own comments are theirs
+ * to hand out. One from someone they invited closes only on their word: they
+ * sent it to the agent, or told the agent to resolve it. The server sees the
+ * first. It has to take the agent's word for the second.
+ */
+export const canAgentResolve = (comment: {
+  authorUserId: string;
+  ownerUserId: string;
+  isSentToAgent: boolean;
+  isUserAsked: boolean;
+}) => comment.authorUserId === comment.ownerUserId || comment.isSentToAgent || comment.isUserAsked;
+
+/**
  * Shapes review comments for an MCP agent: open ones only unless asked,
  * optionally one page, and without the author's user id or avatar, which an
- * agent has no use for. Pins are page pixels at the page's design width, so
- * the agent can match them against a get_page_png render.
+ * agent has no use for beyond whether the author is a reviewer. Pins are page
+ * pixels at the page's design width, so the agent can match them against a
+ * get_page_png render.
  */
 export const formatCommentsForAgent = (
   comments: Array<ProjectComment & { pageTitle: string; deviceType: string }>,
-  { pageId, includeResolved = false }: { pageId?: string; includeResolved?: boolean },
+  {
+    ownerUserId,
+    pageId,
+    includeResolved = false,
+  }: { ownerUserId: string; pageId?: string; includeResolved?: boolean },
 ) =>
   comments
     .filter((comment) => includeResolved || comment.resolvedAt === null)
@@ -101,6 +119,8 @@ export const formatCommentsForAgent = (
       // Pass as get_page's nodeId to read exactly the element the comment is about.
       ...(comment.nodeId ? { nodeId: comment.nodeId } : {}),
       author: comment.authorName,
+      // From someone the owner invited, see canAgentResolve.
+      fromReviewer: comment.authorUserId !== ownerUserId,
       body: comment.body,
       pin: { x: comment.x, y: comment.y },
       resolved: comment.resolvedAt !== null,
