@@ -1,5 +1,6 @@
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { getProjectForUser } from "@/lib/db/queries/access";
 import { projectMembers, projects, users } from "@/lib/db/schema";
 import { MAX_MEMBERS } from "@/lib/projectMembers";
 
@@ -101,7 +102,9 @@ export const acceptInvite = async (
       .set({ userId })
       .where(and(eq(projectMembers.id, inviteId), isNull(projectMembers.userId)))
       .returning({ id: projectMembers.id });
-    return accepted.length > 0 ? { ok: true, projectId } : { ok: false, reason: "not_found" };
+    // The same person opening the link twice at once has joined by now.
+    const hasJoined = accepted.length > 0 || (await getProjectForUser(projectId, userId)) !== null;
+    return hasJoined ? { ok: true, projectId } : { ok: false, reason: "not_found" };
   } catch (error) {
     // Already in through an invite to another of their addresses.
     if (violatesUnique(error)) return { ok: true, projectId };

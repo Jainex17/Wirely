@@ -48,12 +48,19 @@ export const getProjectForUser = async (projectId: string, userId: string): Prom
   }
 };
 
-/** Ids of the projects shared with the user, as a subquery. Throws on a database without the members table. */
-export const sharedProjectIds = (userId: string) =>
-  getDb()
-    .select({ projectId: projectMembers.projectId })
-    .from(projectMembers)
-    .where(and(eq(projectMembers.userId, userId), eq(projectMembers.role, "editor")));
+/** Ids of the projects shared with the user. None on a database without the members table. */
+export const listSharedProjectIds = async (userId: string) => {
+  try {
+    const rows = await getDb()
+      .select({ projectId: projectMembers.projectId })
+      .from(projectMembers)
+      .where(and(eq(projectMembers.userId, userId), eq(projectMembers.role, "editor")));
+    return rows.map((row) => row.projectId);
+  } catch (error) {
+    if (isMissingRelationError(error)) return [];
+    throw error;
+  }
+};
 
 export const roleColumn = (userId: string) =>
   sql<ProjectRole>`case when ${projects.userId} = ${userId} then 'owner' else 'editor' end`;

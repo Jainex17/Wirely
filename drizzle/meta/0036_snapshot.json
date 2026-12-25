@@ -1,5 +1,5 @@
 {
-  "id": "66520760-0649-4cd0-8834-77486429df73",
+  "id": "208cd7a4-f678-4919-81b3-3f05a93d668b",
   "prevId": "402c9854-5abe-4e8a-a9a2-b1f706c4c8e7",
   "version": "7",
   "dialect": "postgresql",
@@ -1802,6 +1802,58 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.project_page_creators": {
+      "name": "project_page_creators",
+      "schema": "",
+      "columns": {
+        "page_id": {
+          "name": "page_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "project_page_creators_page_id_project_pages_id_fk": {
+          "name": "project_page_creators_page_id_project_pages_id_fk",
+          "tableFrom": "project_page_creators",
+          "tableTo": "project_pages",
+          "columnsFrom": [
+            "page_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "project_page_creators_user_id_users_id_fk": {
+          "name": "project_page_creators_user_id_users_id_fk",
+          "tableFrom": "project_page_creators",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.project_page_tabs": {
       "name": "project_page_tabs",
       "schema": "",
@@ -2189,6 +2241,12 @@
         "node_id": {
           "name": "node_id",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "tab_id": {
+          "name": "tab_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },

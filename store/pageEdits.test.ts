@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { toast } from "@/components/ui/sonner";
-import { setNodeText, stampNodeIds } from "@/lib/pageNodes";
-import { removeNode } from "@/lib/pageTree";
+import { htmlHistory } from "@/lib/htmlHistory";
+import { getNodeText, setNodeText, stampNodeIds } from "@/lib/pageNodes";
+import { insertNode, removeNode } from "@/lib/pageTree";
 import { createPixelGrid, pixelGridToHtml, readPixelGrid, writePixelGrid } from "@/lib/pixelArt";
 import {
   applyPartToAllCopies,
@@ -57,11 +58,11 @@ const paintCell = (index: number, color: string) => (html: string) => {
 const sharedServer = (html: string) => {
   const server = { html, saves: 0 };
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-    if (init?.method !== "PATCH") return Response.json({ pages: [{ id: "page-1", htmlContent: server.html }] });
+    if (init?.method !== "PATCH") throw new Error("Only saves are expected.");
     const [page] = (JSON.parse(String(init.body)) as { pages: Array<{ htmlContent: string; expectedHtmlContent: string }> }).pages;
     server.saves += 1;
     await new Promise((resolve) => setTimeout(resolve, server.saves === 1 ? 30 : 1));
-    if (page.expectedHtmlContent !== server.html) return new Response(null, { status: 409 });
+    if (page.expectedHtmlContent !== server.html) return Response.json({ htmlContent: server.html }, { status: 409 });
     server.html = page.htmlContent;
     return Response.json({ success: true });
   }) as typeof fetch;
@@ -101,6 +102,33 @@ describe("two people editing one frame", () => {
     await settle();
     expect(server.html).toContain(">Mine</h1>");
     expect(server.html).toContain(">Theirs</p>");
+  });
+
+  it("keeps the id of an element it added, which is what is picked", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    let picked = "";
+    const next = commitPageEdit("project", "page-1", (html) => {
+      const result = insertNode(html, "p1", "after", "<p>New</p>");
+      picked ||= result!.newId!;
+      return result!.html;
+    });
+    expect(next).toContain(`data-wirely-id="${picked}"`);
+    await settle();
+    expect(server.html).toContain(">Theirs<");
+    expect(getNodeText(server.html, picked)).toBe("New");
+  });
+
+  it("undoes a merged edit and leaves the other person's", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", setTitle);
+    await settle();
+    const undone = htmlHistory.step("undo", () => useEditorStore.getState().pages[0].iframeHtml);
+    if (!undone || undone === "stale") throw new Error("nothing to undo");
+    expect(undone[0].html).toContain(">Title<");
+    expect(undone[0].html).toContain(">Theirs<");
+    expect(server.saves).toBe(2);
   });
 
   it("shows the other person's version when the change no longer fits", async () => {

@@ -386,8 +386,9 @@ export const projectAgentState = pgTable("project_agent_state", {
 });
 
 /**
- * The page and element each person last picked in a project, for their own
- * agent's `get_selection`. Replaces the `selected_*` columns above, which hold
+ * What each person last had open in a project, for their own agent: the page and
+ * element they picked, for `get_selection`, and the tab, where the agent's next
+ * page goes. Replaces the `selected_*` columns above, which hold
  * one pick per project and stay until the code that wrote them is gone.
  */
 export const projectSelections = pgTable(
@@ -401,6 +402,7 @@ export const projectSelections = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     pageId: uuid("page_id"),
     nodeId: text("node_id"),
+    tabId: uuid("tab_id"),
     selectedAt: timestamp("selected_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => ({

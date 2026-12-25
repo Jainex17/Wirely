@@ -125,6 +125,15 @@ export default function WireEditor({
   const isSidebarVisible = !isPromptPanelCollapsed || isCommentMode;
   // Saving indicator hidden for now — restore with the header cloud icon.
   // const isSaving = useEditorStore((state) => state.pendingSaveCount > 0);
+  // Edits to one frame are saved one after another, so closing the page now
+  // could drop the ones still waiting. The browser asks first.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (useEditorStore.getState().pendingSaveCount > 0) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, []);
 
   // The panels a click opens, loaded once the canvas is up so the click does not wait.
   useEffect(

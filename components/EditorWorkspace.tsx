@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useIsProjectOwner } from "@/components/ProjectChrome";
 import { toast } from "@/components/ui/sonner";
 import { useHasOpened } from "@/hooks/useHasOpened";
 import {
@@ -192,6 +193,7 @@ export default function EditorWorkspace({
     [beginSaving, endSaving, projectId, renamePage],
   );
 
+  const isOwner = useIsProjectOwner();
   const handleDeletePage = useCallback(
     async (pageId: string) => {
       const page = useEditorStore
@@ -199,10 +201,11 @@ export default function EditorWorkspace({
         .pages.find((candidate) => candidate.id === pageId);
       if (!page) return;
 
-      deletePage(pageId);
+      // An editor may not be allowed to, so their frame goes once the server agrees.
+      const isSure = isOwner || !projectId;
+      if (isSure) deletePage(pageId);
 
       if (!projectId) return;
-      let refusal: string | null = null;
 
       beginSaving();
       try {
@@ -210,14 +213,22 @@ export default function EditorWorkspace({
           method: "DELETE",
         });
 
-        if (response.status === 403) refusal = NOT_YOUR_FRAME;
+        if (response.status === 403) {
+          toast.error(NOT_YOUR_FRAME);
+          return;
+        }
         if (!response.ok) {
           throw new Error(`Delete failed with status ${response.status}`);
         }
+        if (!isSure) deletePage(pageId);
         toast.success("Frame deleted.");
       } catch (error) {
         logger.error("pages_delete_failed", { pageId, projectId, error });
-        toast.error(refusal ?? "Could not delete frame. Restoring latest server data.");
+        if (!isSure) {
+          toast.error("Could not delete frame. Try again.");
+          return;
+        }
+        toast.error("Could not delete frame. Restoring latest server data.");
 
         try {
           const reloadResponse = await fetch(`/api/projects/${projectId}`, {
@@ -254,7 +265,7 @@ export default function EditorWorkspace({
         endSaving();
       }
     },
-    [beginSaving, deletePage, endSaving, hydrateProject, projectId],
+    [beginSaving, deletePage, endSaving, hydrateProject, isOwner, projectId],
   );
 
   useEffect(() => {

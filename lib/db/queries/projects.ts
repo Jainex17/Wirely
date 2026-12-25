@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, ne, or, type SQL, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, ne, or, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { getProjectForUser, roleColumn, sharedProjectIds } from "@/lib/db/queries/access";
+import { getProjectForUser, listSharedProjectIds, roleColumn } from "@/lib/db/queries/access";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
 import { getComponentsStamp, getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
@@ -66,7 +66,9 @@ export const listProjectsForUser = async (
   titleQuery?: string,
 ) => {
   const db = getDb();
-  const list = (isTheirs: SQL | undefined) => db
+  // Read first, so the list itself still uses the owner and id indexes.
+  const sharedIds = await listSharedProjectIds(userId);
+  return db
     .select({
       id: projects.id,
       title: projects.title,
@@ -79,7 +81,7 @@ export const listProjectsForUser = async (
     .from(projects)
     .where(
       and(
-        isTheirs,
+        or(eq(projects.userId, userId), sharedIds.length > 0 ? inArray(projects.id, sharedIds) : undefined),
         eq(projects.status, "active"),
         titleQuery ? ilike(projects.title, `%${titleQuery.replace(/[\\%_]/g, "\\$&")}%`) : undefined,
       ),
@@ -90,13 +92,6 @@ export const listProjectsForUser = async (
       desc(projects.updatedAt),
     )
     .limit(limit);
-  const isOwned = eq(projects.userId, userId);
-  try {
-    return await list(or(isOwned, inArray(projects.id, sharedProjectIds(userId))));
-  } catch (error) {
-    if (isMissingRelationError(error)) return list(isOwned);
-    throw error;
-  }
 };
 
 /** The first few pages of a project, for its home page thumbnail. */
@@ -387,7 +382,7 @@ export const createProjectPageForUser = async ({
       .where(eq(projectPages.projectId, projectId))
       .orderBy(desc(projectPages.sortOrder))
       .limit(1),
-    resolveNewPageTab(projectId, tabId),
+    resolveNewPageTab(projectId, userId, tabId),
   ]);
 
   const [created] = await db

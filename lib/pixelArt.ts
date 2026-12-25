@@ -107,12 +107,13 @@ export const writePixelGrid = (html: string, grid: PixelGrid) => {
  * Applies the change from `before` to `after` to `current`, cell by cell, so
  * two people drawing on one sprite both keep their pixels. Where both drew, the
  * change wins, or with `keepNewer` what is there now. Null when any of the
- * three is not a sprite of the same size.
+ * three is not a sprite of the same size, or no pixel changed.
  */
 export const mergePixelEdit = (current: string, before: string, after: string, { keepNewer = false } = {}) => {
   const [grid, from, to] = [current, before, after].map(readPixelGrid);
   if (!grid || !from || !to || from.width !== to.width || from.height !== to.height) return null;
   if (grid.width !== to.width || grid.height !== to.height) return null;
+  if (from.cells.every((color, index) => color === to.cells[index])) return null;
   const cells = grid.cells.map((color, index) => {
     const isChanged = from.cells[index] !== to.cells[index];
     return isChanged && !(keepNewer && color !== from.cells[index]) ? to.cells[index] : color;

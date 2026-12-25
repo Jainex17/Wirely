@@ -2,7 +2,7 @@ import { and, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 import type { ArrangementRows, CanvasArrangement } from "@/lib/canvasArrangement";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { sharedProjectIds } from "@/lib/db/queries/access";
+import { listSharedProjectIds } from "@/lib/db/queries/access";
 import { lockProjectTabs } from "@/lib/db/queries/tabs";
 import {
   projectAgentState,
@@ -169,6 +169,7 @@ export const saveCanvasSelection = async (
  * no longer sees it here.
  */
 export const getCanvasSelection = async (userId: string, projectId?: string) => {
+  const sharedIds = await listSharedProjectIds(userId);
   const [row] = await getDb()
     .select({
       projectId: projects.id,
@@ -182,7 +183,7 @@ export const getCanvasSelection = async (userId: string, projectId?: string) => 
     .where(
       and(
         eq(projectSelections.userId, userId),
-        or(eq(projects.userId, userId), inArray(projects.id, sharedProjectIds(userId))),
+        or(eq(projects.userId, userId), sharedIds.length > 0 ? inArray(projects.id, sharedIds) : undefined),
         eq(projects.status, "active"),
         // A design project's selection has node ids and no page.
         or(isNotNull(projectSelections.pageId), isNotNull(projectSelections.nodeId)),

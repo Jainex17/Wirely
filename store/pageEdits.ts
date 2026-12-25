@@ -22,7 +22,7 @@ import {
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
 import { freezeElement } from "@/lib/nodeFreeze";
-import { carryNodeIds, findNodeSpan, getNodeHtml, stampNodeIds } from "@/lib/pageNodes";
+import { carryNodeIds, findNodeSpan, getNodeHtml, keepAddedNodeIds, stampNodeIds } from "@/lib/pageNodes";
 import {
   appendToPage,
   carryIconStylesheet,
@@ -54,6 +54,7 @@ interface PageSave {
 }
 
 const SAVE_ATTEMPTS = 4;
+const SAVE_TIMEOUT_MS = 30_000;
 
 /** Someone else changed the page first and the edit does not fit what is there now. */
 class PageConflictError extends Error {
@@ -77,14 +78,6 @@ const afterEarlierSaves = (pageIds: string[], save: () => Promise<void>) => {
   return saving;
 };
 
-const readServerHtml = async (projectId: string, pageId: string) => {
-  const response = await fetch(`/api/projects/${projectId}/pages`, { cache: "no-store" });
-  const payload = (await response.json().catch(() => null)) as {
-    pages?: Array<{ id: string; htmlContent: string }>;
-  } | null;
-  return payload?.pages?.find((page) => page.id === pageId)?.htmlContent;
-};
-
 /**
  * Saves pages all together or not at all, each only onto the HTML its edit was
  * made from. A teammate or an agent may have written the page since, so a
@@ -106,21 +99,33 @@ const persistPagesHtml = async (projectId: string, pages: PageSave[]) => {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ pages: next }),
+        // A request that hangs would hold back every later edit to the frame.
+        signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
       });
       if (response.ok) {
         // Shows what was merged in, unless a newer edit is already on top.
         const { pages: shown, setPageHtml } = useEditorStore.getState();
         const isShown = shown.find((page) => page.id === only.pageId)?.iframeHtml === only.html;
-        if (next[0].htmlContent !== only.html && isShown) setPageHtml(only.pageId, next[0].htmlContent);
+        const [{ htmlContent, expectedHtmlContent }] = next;
+        if (htmlContent !== only.html && isShown) {
+          setPageHtml(only.pageId, htmlContent);
+          htmlHistory.rebase(
+            { pageId: only.pageId, before: only.before, after: only.html },
+            { before: expectedHtmlContent, after: htmlContent },
+          );
+        }
         return;
       }
       if (response.status !== 409) throw new Error(`Page save failed with status ${response.status}`);
       if (pages.length > 1) throw new PageConflictError(null);
 
-      const current = await readServerHtml(projectId, only.pageId);
-      if (current === undefined) throw new Error("The page is gone.");
-      const repeat = () => only.edit?.(stampNodeIds(carryNodeIds(current, stampNodeIds(only.before))));
-      const merged = mergePixelEdit(current, only.before, only.html) ?? repeat() ?? null;
+      const current = ((await response.json().catch(() => null)) as { htmlContent?: string } | null)?.htmlContent;
+      if (current === undefined) throw new PageConflictError(null);
+      const before = stampNodeIds(only.before);
+      const stamped = stampNodeIds(carryNodeIds(current, before));
+      const repeated = mergePixelEdit(current, only.before, only.html) ?? only.edit?.(stamped) ?? null;
+      const merged =
+        repeated && keepAddedNodeIds({ before: stamped, after: repeated }, { before, after: only.html });
       if (merged === null) throw new PageConflictError({ pageId: only.pageId, html: current });
       next = [{ id: only.pageId, htmlContent: merged, expectedHtmlContent: current }];
     }
@@ -216,7 +221,7 @@ export const commitPagesEdit = (
         latest.setPageHtml(pageId, conflict?.latest?.pageId === pageId ? conflict.latest.html : before);
       }
     }
-    toast.error(conflict ? "Someone else changed this frame first, so your last change was not saved." : failureMessage);
+    toast.error(conflict ? "This frame changed before your last edit was saved, so the edit was not kept." : failureMessage);
   });
   return result;
 };

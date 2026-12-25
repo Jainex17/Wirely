@@ -257,6 +257,32 @@ export const carryNodeIds = (html: string, from: string) => {
   return parts.join("") + html.slice(last);
 };
 
+const nodeIds = (html: string) => new Set(readElements(html).flatMap(({ id }) => id ?? []));
+
+/**
+ * An edit that adds elements gets new ids each time it runs. When it ran again
+ * on a newer version of the page, this gives what it added the ids from the
+ * first run, which the selection and any later edit already use.
+ */
+export const keepAddedNodeIds = (
+  repeated: { before: string; after: string },
+  first: { before: string; after: string },
+) => {
+  const added = ({ before, after }: { before: string; after: string }) => {
+    const known = nodeIds(before);
+    return [...nodeIds(after)].filter((id) => !known.has(id));
+  };
+  const from = added(repeated);
+  const to = added(first);
+  const taken = nodeIds(repeated.after);
+  if (from.length !== to.length || to.some((id) => taken.has(id))) return repeated.after;
+  const renamed = new Map(from.map((id, index) => [id, to[index]]));
+  return repeated.after.replace(
+    new RegExp(`(\\s${NODE_ID_ATTRIBUTE}=")([a-z0-9]+)"`, "g"),
+    (match, start: string, id: string) => (renamed.has(id) ? `${start}${renamed.get(id)}"` : match),
+  );
+};
+
 export interface NodeSpan {
   /** Start of the opening tag. */
   start: number;
