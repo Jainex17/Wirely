@@ -82,6 +82,8 @@ are on the [setup page](https://www.wirely.site/docs).
   Play to click through them or present them full screen.
 - **Collect feedback.** Press C and click any element to comment, or send a review link so other
   people can pin comments. Your agent can read and resolve them.
+- **Send comments to a running agent.** Ask your agent to wait for your feedback, then send comments
+  from the canvas. It makes each change and resolves the comment while you keep looking.
 - **Use your own images.** Upload images to the project's Assets folder, or ask your agent to
   upload one from your disk.
 - **Draw vector art.** The pen tool draws on any page and edits shapes on vector pages.

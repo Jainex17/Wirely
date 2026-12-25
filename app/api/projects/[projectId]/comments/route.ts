@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { getAgentFeedbackState, sendCommentToAgent } from "@/lib/db/queries/agentFeedback";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { createProjectComment, listProjectComments } from "@/lib/db/queries/reviews";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
@@ -25,16 +26,23 @@ export async function GET(_request: Request, context: RouteContext) {
     const { projectId } = await context.params;
     // Polled by the open editor, so the ownership check and the read share one
     // round trip. A failed check drops what the read returned.
-    const [project, comments] = await Promise.all([
+    const [project, comments, agent] = await Promise.all([
       getProjectForUser(projectId, sessionUser.id),
       listProjectComments(projectId),
+      getAgentFeedbackState(projectId),
     ]);
     if (!project) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
 
     return NextResponse.json(
-      { comments },
+      {
+        comments: comments.map((comment) => ({
+          ...comment,
+          agent: agent.statusByComment.get(comment.id) ?? null,
+        })),
+        isAgentListening: agent.isListening,
+      },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -47,7 +55,8 @@ export async function GET(_request: Request, context: RouteContext) {
 
 /**
  * The owner pins a comment from the editor, on a picked element or a whole
- * page, without a review link. An MCP agent reads it with list_comments.
+ * page, without a review link. An MCP agent reads it with list_comments, or
+ * gets it from wait_for_feedback when the body has `sendToAgent`.
  */
 export async function POST(request: Request, context: RouteContext) {
   try {
@@ -75,7 +84,14 @@ export async function POST(request: Request, context: RouteContext) {
     if (!comment) {
       return NextResponse.json({ error: "Frame not found." }, { status: 404 });
     }
-    return NextResponse.json({ comment }, { status: 201 });
+    if (parsedBody.data.sendToAgent !== true) return NextResponse.json({ comment }, { status: 201 });
+    // The comment is saved by now. Failing the request would have the user
+    // post it twice, so the answer says it was not sent instead.
+    const isSent = await sendCommentToAgent(project.id, comment.id).catch((error: unknown) => {
+      logger.error("projects_comment_send_failed", { error });
+      return false;
+    });
+    return NextResponse.json({ comment: { ...comment, agent: isSent ? "queued" : null } }, { status: 201 });
   } catch (error) {
     logger.error("projects_comment_create_failed", { error });
     return NextResponse.json({ error: "Failed to add the comment." }, { status: 500 });

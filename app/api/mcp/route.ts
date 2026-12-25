@@ -2,14 +2,18 @@
  * The Wirely MCP endpoint.
  *
  * Stateless streamable HTTP: clients POST one JSON-RPC message and read one
- * JSON body back. No SSE channel and no session survive between requests,
- * which is the only shape a serverless function can hold.
+ * JSON body back. No SSE channel and no session state survive between
+ * requests, which is the only shape a serverless function can hold.
  *
  * Auth uses the personal bearer tokens minted in settings. Tokens are accepted
  * only here, never on the session-authenticated profile routes.
  */
+import { after } from "next/server";
+import { retryCancel, WAIT_TOOL_NAME } from "@/lib/agentFeedback";
 import { editorLinkOrigin } from "@/lib/appUrl";
 import { authenticateAgentRequest } from "@/lib/auth/apiToken";
+import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { cancelAgentWait } from "@/lib/db/queries/agentFeedback";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
 import { MCP_SCOPE } from "@/lib/mcp/oauth/metadata";
@@ -29,7 +33,8 @@ import { callTool } from "@/lib/mcp/tools";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// get_page_png launches a headless browser, so it can need most of a minute.
+// get_page_png launches a headless browser and wait_for_feedback holds the
+// request open, so either can need most of a minute.
 export const maxDuration = 60;
 
 /**
@@ -38,8 +43,22 @@ export const maxDuration = 60;
  */
 const MCP_BODY_MAX_BYTES = 4 * 1024 * 1024;
 
-const json = (body: unknown, status = 200) =>
-  Response.json(body, { status });
+const SESSION_HEADER = "mcp-session-id";
+
+/**
+ * Names one call among all of a user's. A JSON-RPC id is only unique within a
+ * session, and two agents both count from 1, so without the session one agent's
+ * cancel could end the other's wait. The session is a random id handed out on
+ * initialize that the client sends back. Nothing about it is stored.
+ */
+const requestKey = (request: Request, id: unknown) => {
+  const session = request.headers.get(SESSION_HEADER) ?? "";
+  // JSON keeps the number 1 and the string "1" apart, which JSON-RPC does.
+  return `${session.slice(0, 100)} ${JSON.stringify(id ?? null).slice(0, 200)}`;
+};
+
+const json = (body: unknown, status = 200, headers?: HeadersInit) =>
+  Response.json(body, { status, headers });
 
 /**
  * The 401 challenge clients discover the connect flow from. `resource_metadata`
@@ -78,6 +97,17 @@ export async function POST(request: Request) {
 
     // A notification expects no response body, just acknowledgment.
     if (outcome.message.kind === "notification") {
+      const { method, params } = outcome.message;
+      // A client that cancels a call can leave the request open, so this is the
+      // only word that nobody reads its answer. Waits are the one long call.
+      if (method === "notifications/cancelled") {
+        const cancel = () =>
+          cancelAgentWait(user.id, requestKey(request, params.requestId)).catch((error: unknown) => {
+            if (!isMissingRelationError(error)) logger.error("mcp.cancel_failed", { error });
+            return true;
+          });
+        if (!(await cancel())) after(() => retryCancel(cancel));
+      }
       return new Response(null, { status: 202 });
     }
 
@@ -92,6 +122,8 @@ export async function POST(request: Request) {
             serverInfo: { name: MCP_SERVER_NAME, version: MCP_SERVER_VERSION },
             instructions: MCP_INSTRUCTIONS,
           }),
+          200,
+          { [SESSION_HEADER]: crypto.randomUUID() },
         );
 
       case "tools/list":
@@ -107,9 +139,16 @@ export async function POST(request: Request) {
           return json(rpcError(id, RPC_INVALID_PARAMS, "tools/call requires a tool name."));
         }
         logger.info("mcp.tool_called", { tool: name });
-        return json(
-          rpcResult(id, await callTool(user.id, name, args, editorLinkOrigin(new URL(request.url).origin))),
-        );
+        const origin = editorLinkOrigin(new URL(request.url).origin);
+        const result = callTool(user.id, name, args, origin, {
+          signal: request.signal,
+          id: requestKey(request, id),
+        });
+        // vercel.json has the host report a client that hung up, so a wait does
+        // not take a comment nobody will read. The host may then end the
+        // request, and every other tool still has to finish its writes.
+        if (name !== WAIT_TOOL_NAME) after(() => result);
+        return json(rpcResult(id, await result));
       }
 
       case "ping":

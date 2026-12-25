@@ -154,6 +154,8 @@ export interface ProjectState {
   agentEdits: Record<string, AgentEdit>;
   /** Review comments left through the share link, loaded by the editor. */
   comments: ProjectComment[];
+  /** An agent is waiting for the comments the user sends it. */
+  isAgentListening: boolean;
   /** The project's linked components, loaded by the pages panel. */
   components: ProjectComponent[];
   /** The server's component stamp in the last poll. A change means `components` is out of date. */
@@ -189,6 +191,7 @@ export interface EditorState extends CanvasState, ProjectState {
   toggleSelectedPages: (pageIds: string[]) => void;
   setComparePageIds: (pageIds: [string, string] | null) => void;
   setComments: (comments: ProjectComment[]) => void;
+  setAgentListening: (isAgentListening: boolean) => void;
   setComponents: (components: ProjectComponent[]) => void;
   setComponentsStamp: (stamp: string | null) => void;
   setActiveTool: (tool: CanvasTool) => void;
@@ -287,6 +290,7 @@ const generateEmptyState = (): Pick<
   | "pageStatuses"
   | "agentEdits"
   | "comments"
+  | "isAgentListening"
   | "components"
   | "componentsStamp"
 > => ({
@@ -298,6 +302,7 @@ const generateEmptyState = (): Pick<
   pageStatuses: {},
   agentEdits: {},
   comments: [],
+  isAgentListening: false,
   components: [],
   componentsStamp: null,
 });
@@ -883,6 +888,7 @@ export const useEditorStore = create<EditorState>()(
         })),
       setComparePageIds: (comparePageIds) => set({ comparePageIds }),
       setComments: (comments) => set({ comments }),
+      setAgentListening: (isAgentListening) => set({ isAgentListening }),
       setComponents: (components) => set({ components }),
       setComponentsStamp: (componentsStamp) => set({ componentsStamp }),
       setActiveTool: (activeTool) => set({ activeTool }),
@@ -1254,6 +1260,7 @@ export const useEditorStore = create<EditorState>()(
             ...generateEmptyState(),
             agentEdits,
             comments: state.comments,
+            isAgentListening: state.isAgentListening,
             // A reload of the same project. The Components folder clears them for another.
             components: state.components,
             componentsStamp: state.componentsStamp,

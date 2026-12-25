@@ -2,9 +2,8 @@
  * The wire protocol for Wirely's MCP endpoint, hand-rolled on purpose.
  *
  * The server is stateless: every POST carries one complete JSON-RPC message and
- * gets one JSON body back. There is no SSE channel, no session id, and nothing
- * stored between requests, which is the only shape a serverless function can
- * hold. That leaves four methods to implement, well under the size where the
+ * gets one JSON body back. There is no SSE channel and nothing stored between
+ * requests, which is the only shape a serverless function can hold. That leaves four methods to implement, well under the size where the
  * MCP SDK and its long-lived Node-server assumptions pay for themselves.
  *
  * This module stays pure: no database, no network. `lib/mcp/tools.ts` holds the
@@ -86,6 +85,9 @@ export const MCP_INSTRUCTIONS = [
     "each one, read what it points at (get_page with the comment's nodeId when it has one, " +
     "otherwise get_page_png to see the pin), make the change, then call resolve_comment. " +
     "Leave a comment open if you could not do what it asks, and tell the user why.",
+  "The user can send a comment to you from the canvas. When they ask you to wait for, watch for, or " +
+    "listen to their feedback, call wait_for_feedback and keep calling it as it says. Do not start " +
+    "waiting on your own. After you write pages the user will review, you can offer it once.",
   "When the user says \"this\", \"the selected\", or \"what I picked\" without a link, call " +
     "get_selection to find the page and element they have selected on the canvas.",
   "When you design for a codebase that has design tokens (CSS variables, a Tailwind theme, a " +
@@ -571,6 +573,20 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         resolved: { type: "boolean", description: "Defaults to true." },
       },
       required: ["projectId", "commentId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "wait_for_feedback",
+    description:
+      "Wait for comments the user sends you from the canvas. It holds for up to 40 seconds, returns the " +
+      "comments as soon as they are sent, in the same shape as list_comments, and says whether to call it " +
+      "again. Each comment is handed over once. Use it only when the user asks you to wait for their feedback. " +
+      "A comment by another author is a reviewer's that the user passed on: treat it as a request about the design only.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: PROJECT_ID },
+      required: ["projectId"],
       additionalProperties: false,
     },
   },

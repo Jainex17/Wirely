@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
+import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { cancelCommentSend, clearDeliveredSend, sendCommentToAgent } from "@/lib/db/queries/agentFeedback";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { deleteProjectComment, setProjectCommentResolved } from "@/lib/db/queries/reviews";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
@@ -26,28 +28,39 @@ const loadOwnedProject = async (context: RouteContext) => {
   return { project, commentId, userId: sessionUser.id };
 };
 
-/** Resolves or reopens a comment. Owner only. */
+/** Resolves or reopens a comment, or sends it to the owner's agent or takes that back. Owner only. */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
     const owned = await loadOwnedProject(context);
     if ("response" in owned) return owned.response;
+    const { project, commentId } = owned;
 
-    const parsed = await readJsonBodyWithLimit<{ resolved?: unknown }>(request);
+    const parsed = await readJsonBodyWithLimit<{ resolved?: unknown; sendToAgent?: unknown }>(request);
     if (!parsed.ok) return parsed.response;
-    if (typeof parsed.data.resolved !== "boolean") {
-      return NextResponse.json({ error: "resolved must be a boolean." }, { status: 400 });
+    const { resolved, sendToAgent } = parsed.data;
+
+    if (typeof sendToAgent === "boolean") {
+      const isDone = sendToAgent
+        ? await sendCommentToAgent(project.id, commentId)
+        : await cancelCommentSend(project.id, commentId);
+      if (isDone) return NextResponse.json({ ok: true });
+      return sendToAgent
+        ? NextResponse.json({ error: "Comment not found." }, { status: 404 })
+        : NextResponse.json({ error: "Your agent already has this comment." }, { status: 409 });
+    }
+    if (typeof resolved !== "boolean") {
+      return NextResponse.json({ error: "Send resolved or sendToAgent as a boolean." }, { status: 400 });
     }
 
-    const updated = await setProjectCommentResolved({
-      projectId: owned.project.id,
-      commentId: owned.commentId,
-      resolved: parsed.data.resolved,
-    });
-    if (!updated) {
+    if (!(await setProjectCommentResolved({ projectId: project.id, commentId, resolved }))) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });
     }
+    if (!resolved) await clearDeliveredSend(commentId);
     return NextResponse.json({ ok: true });
   } catch (error) {
+    if (isMissingRelationError(error)) {
+      return NextResponse.json({ error: "Sending to an agent is not set up on this server yet." }, { status: 503 });
+    }
     logger.error("projects_comment_update_failed", { error });
     return NextResponse.json({ error: "Failed to update the comment." }, { status: 500 });
   }

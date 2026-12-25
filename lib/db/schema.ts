@@ -281,6 +281,48 @@ export const projectComments = pgTable(
 );
 
 /**
+ * Comments the owner sent to their agent. An agent waiting in
+ * `wait_for_feedback` takes each one once, which sets `deliveredAt`. Its own
+ * table, so comment queries keep working on a database that has not run this
+ * migration yet.
+ */
+export const projectCommentSends = pgTable(
+  "project_comment_sends",
+  {
+    commentId: uuid("comment_id")
+      .primaryKey()
+      .references(() => projectComments.id, { onDelete: "cascade" }),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+  },
+  (table) => ({
+    projectIdx: index("project_comment_sends_project_id_idx").on(table.projectId),
+  }),
+);
+
+/**
+ * The one `wait_for_feedback` call that may take a project's sent comments, see
+ * `lib/agentFeedback.ts`. A newer call replaces it.
+ */
+export const projectAgentWaits = pgTable("project_agent_waits", {
+  projectId: uuid("project_id")
+    .primaryKey()
+    .references(() => projects.id, { onDelete: "cascade" }),
+  /** Null once the call ended or its client cancelled it. */
+  waitId: uuid("wait_id"),
+  /** The client session and JSON-RPC id of the call, which is what a cancel message names. */
+  requestId: text("request_id"),
+  /** The editor shows an agent as listening until then. */
+  listeningUntil: timestamp("listening_until", { withTimezone: true }),
+  /** Waits in a row that ended with nothing sent. */
+  quietWaits: integer("quiet_waits").default(0).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/**
  * Per-project state shared with MCP agents. A table of its own rather than
  * columns on `projects`, so code that ships before this migration degrades
  * instead of breaking every `select()` from projects.

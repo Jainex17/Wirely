@@ -40,6 +40,7 @@ Commands for Cursor, Codex, opencode, and clients that cannot open a browser are
 - add_page, patch_page, update_page, get_page: write and edit HTML pages.
 - get_page_png: render a page to an image to check it.
 - list_comments, resolve_comment: read and close review comments.
+- wait_for_feedback: wait for comments the user sends from the canvas.
 - link_element, set_prototype_flow: wire pages into a clickable prototype.
 - arrange_canvas: group pages and lay them out in rows on the canvas.
 

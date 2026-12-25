@@ -81,6 +81,13 @@ export default function CanvasDocsPage() {
         pin comments too. They sign in to Wirely to open it. Ask your agent to fix the comments
         on a project, and it reads and resolves each one.
       </p>
+      <p>
+        To stay on the canvas, ask your agent to wait for your feedback, or press{" "}
+        <strong>Copy prompt</strong> in the Comments panel and paste it. Then press the robot
+        button, or Cmd+Enter, when you comment. The agent makes the change and resolves the
+        comment. It stops waiting after about 13 quiet minutes, and comments you send later are
+        kept until it waits again.
+      </p>
 
       <h2>Use your own images</h2>
       <p>

@@ -110,8 +110,7 @@ export const listProjectComments = async (projectId: string) => {
  * Comments with their page's title and device type, for an MCP agent that
  * has no canvas to look at. The caller has already checked ownership.
  */
-export const listProjectCommentsWithPages = async (projectId: string) => {
-  const db = getDb();
+export const listProjectCommentsWithPages = async (projectId: string, db: Pick<ReturnType<typeof getDb>, "select"> = getDb()) => {
   const rows = await db
     .select({
       ...commentColumns,

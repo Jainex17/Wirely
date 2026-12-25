@@ -74,7 +74,11 @@ export interface ProjectComment {
   authorAvatarUrl: string | null;
   resolvedAt: string | null;
   createdAt: string;
+  /** Set for the owner once they sent it to their agent: still waiting for one, or taken by one. */
+  agent?: CommentAgentStatus | null;
 }
+
+export type CommentAgentStatus = "queued" | "delivered";
 
 /**
  * Shapes review comments for an MCP agent: open ones only unless asked,
