@@ -107,8 +107,9 @@ const persistPagesHtml = async (projectId: string, pages: PageSave[]) => {
         const { pages: shown, setPageHtml } = useEditorStore.getState();
         const isShown = shown.find((page) => page.id === only.pageId)?.iframeHtml === only.html;
         const [{ htmlContent, expectedHtmlContent }] = next;
-        if (htmlContent !== only.html && isShown) {
-          setPageHtml(only.pageId, htmlContent);
+        if (htmlContent !== only.html) {
+          if (isShown) setPageHtml(only.pageId, htmlContent);
+          // Even under a newer edit, so undoing that one leads back to this one.
           htmlHistory.rebase(
             { pageId: only.pageId, before: only.before, after: only.html },
             { before: expectedHtmlContent, after: htmlContent },

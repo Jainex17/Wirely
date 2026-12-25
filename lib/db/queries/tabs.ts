@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { getOwnedProject, getProjectForUser } from "@/lib/db/queries/access";
+import { type AccessibleProject, getOwnedProject, getProjectForUser } from "@/lib/db/queries/access";
 import {
   projectPages,
   projectPageTabs,
@@ -86,7 +86,11 @@ export const getProjectTabState = async (projectId: string, pageIds: string[]) =
  * the page on the first tab, and is also the answer on a database without
  * the tables yet.
  */
-export const resolveNewPageTab = async (projectId: string, userId: string, requestedTabId?: string) => {
+export const resolveNewPageTab = async (
+  { id: projectId, role }: Pick<AccessibleProject, "id" | "role">,
+  userId: string,
+  requestedTabId?: string,
+) => {
   const db = getDb();
   try {
     if (requestedTabId) {
@@ -99,7 +103,9 @@ export const resolveNewPageTab = async (projectId: string, userId: string, reque
       if (tab) return tab.id;
     }
     const theirs = await readOpenedTab(projectId, userId);
-    if (theirs) return theirs;
+    // The times on the tabs are the owner's, so an editor who never opened the
+    // project gets the first tab, not the one the owner is looking at.
+    if (theirs || role !== "owner") return theirs;
     const [opened] = await db
       .select({ id: projectTabs.id })
       .from(projectTabs)

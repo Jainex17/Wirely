@@ -382,7 +382,7 @@ export const createProjectPageForUser = async ({
       .where(eq(projectPages.projectId, projectId))
       .orderBy(desc(projectPages.sortOrder))
       .limit(1),
-    resolveNewPageTab(projectId, userId, tabId),
+    resolveNewPageTab(project, userId, tabId),
   ]);
 
   const [created] = await db

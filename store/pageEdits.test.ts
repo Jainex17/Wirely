@@ -131,6 +131,23 @@ describe("two people editing one frame", () => {
     expect(server.saves).toBe(2);
   });
 
+  it("undoes two quick edits one by one after both were merged", async () => {
+    open();
+    sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", setTitle);
+    commitPageEdit("project", "page-1", (html) => setNodeText(html, "t1", "Mine again"));
+    await settle();
+    const titles = [];
+    for (let step = 0; step < 2; step += 1) {
+      const undone = htmlHistory.step("undo", () => useEditorStore.getState().pages[0].iframeHtml);
+      if (!undone || undone === "stale") throw new Error("nothing to undo");
+      useEditorStore.getState().setPageHtml("page-1", undone[0].html);
+      titles.push(getNodeText(undone[0].html, "t1"));
+      expect(undone[0].html).toContain(">Theirs<");
+    }
+    expect(titles).toEqual(["Mine", "Title"]);
+  });
+
   it("shows the other person's version when the change no longer fits", async () => {
     open();
     const server = sharedServer("<main>Rewritten</main>");
