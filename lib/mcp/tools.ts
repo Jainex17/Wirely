@@ -28,6 +28,7 @@ import {
   MAX_QUIET_WAITS,
   WAIT_CHECK_MS,
   WAIT_HOLD_MS,
+  WAIT_TOOL_NAME,
 } from "@/lib/agentFeedback";
 import { getAgentWait, saveAgentWait, takeSentComments } from "@/lib/db/queries/agentFeedback";
 import { assetPath } from "@/lib/assetPaths";
@@ -1481,7 +1482,7 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_page_png: getPagePng,
   list_comments: listComments,
   resolve_comment: resolveComment,
-  wait_for_feedback: waitForFeedback,
+  [WAIT_TOOL_NAME]: waitForFeedback,
   get_selection: getSelection,
   get_memory: getMemoryHandler,
   set_memory: setMemoryHandler,

@@ -8,6 +8,8 @@
  * Auth uses the personal bearer tokens minted in settings. Tokens are accepted
  * only here, never on the session-authenticated profile routes.
  */
+import { after } from "next/server";
+import { WAIT_TOOL_NAME } from "@/lib/agentFeedback";
 import { editorLinkOrigin } from "@/lib/appUrl";
 import { authenticateAgentRequest } from "@/lib/auth/apiToken";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
@@ -109,7 +111,12 @@ export async function POST(request: Request) {
         }
         logger.info("mcp.tool_called", { tool: name });
         const origin = editorLinkOrigin(new URL(request.url).origin);
-        return json(rpcResult(id, await callTool(user.id, name, args, origin, request.signal)));
+        const result = callTool(user.id, name, args, origin, request.signal);
+        // vercel.json lets the host end a request whose client hung up, so a
+        // wait does not take a comment nobody will read. Every other tool still
+        // finishes its writes.
+        if (name !== WAIT_TOOL_NAME) after(() => result);
+        return json(rpcResult(id, await result));
       }
 
       case "ping":

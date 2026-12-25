@@ -7,6 +7,8 @@
  * Rules only, so the timing is tested without a database.
  */
 
+export const WAIT_TOOL_NAME = "wait_for_feedback";
+
 // Codex drops a tool call after 60 seconds and Claude Code gives a remote
 // server 60 to start answering, the same as the route's own limit. This leaves
 // room for a cold start.
@@ -69,5 +71,5 @@ export const holdForResult = async <Result>(
 
 /** What the user pastes into their agent so it starts to listen. */
 export const buildListenPrompt = (editorUrl: string) =>
-  `Wait for my feedback on ${editorUrl} in Wirely. Call wait_for_feedback, make each change I send, ` +
+  `Wait for my feedback on ${editorUrl} in Wirely. Call ${WAIT_TOOL_NAME}, make each change I send, ` +
   "resolve it, and call it again until it tells you to stop.";
