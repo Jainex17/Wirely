@@ -33,6 +33,7 @@ import {
 import {
   clearDeliveredSend,
   endAgentWait,
+  getAgentFeedbackState,
   getAgentWait,
   getCommentStanding,
   startAgentWait,
@@ -796,7 +797,11 @@ const listComments: ToolHandler = async (userId, args) => {
 
   let rows: Awaited<ReturnType<typeof listProjectCommentsWithPages>>;
   try {
-    rows = await listProjectCommentsWithPages(project.id);
+    const [comments, { statusByComment }] = await Promise.all([
+      listProjectCommentsWithPages(project.id),
+      getAgentFeedbackState(project.id),
+    ]);
+    rows = comments.map((comment) => ({ ...comment, agent: statusByComment.get(comment.id) ?? null }));
   } catch (error) {
     // A database without the review migration has no comments table yet.
     if (!isMissingRelationError(error)) throw error;
@@ -856,7 +861,12 @@ const waitForFeedback: ToolHandler = async (userId, args, _origin, request) => {
       return succeed(
         `The user sent ${result.comments.length} comment(s) on "${project.title}". For each one, read what it points at, make ` +
           "the change, and call resolve_comment. Leave one open if you could not do it, and tell the user why. Then call " +
-          `wait_for_feedback again.\n${JSON.stringify(formatCommentsForAgent(result.comments, { ownerUserId: project.userId }))}`,
+          `wait_for_feedback again.\n${JSON.stringify(
+            formatCommentsForAgent(
+              result.comments.map((comment) => ({ ...comment, agent: "delivered" as const })),
+              { ownerUserId: project.userId },
+            ),
+          )}`,
       );
     }
 
@@ -971,6 +981,7 @@ const resolveComment: ToolHandler = async (userId, args) => {
 
   const standing = isUuid(commentId) ? await getCommentStanding(project.id, commentId) : null;
   if (!standing) return fail("Comment not found. Use list_comments for valid ids.");
+  if (resolved && standing.isResolved) return succeed("Comment resolved.");
   if (resolved && !canAgentResolve({ ...standing, ownerUserId: project.userId, isUserAsked: userAsked })) {
     return fail(
       "This comment is from someone the user invited, so it stays open until the user closes it. If you made the change, " +

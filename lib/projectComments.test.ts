@@ -85,6 +85,11 @@ describe("formatCommentsForAgent", () => {
     expect(formatCommentsForAgent(comments, { ownerUserId, pageId }).map((c) => c.id)).toEqual(["open-home"]);
   });
 
+  it("says a reviewer's comment can be resolved once the owner sent it", () => {
+    const sent = formatCommentsForAgent([{ ...comments[0], agent: "queued" }], { ownerUserId });
+    expect(sent[0]).toMatchObject({ fromReviewer: true, canResolve: true });
+  });
+
   it("gives the agent the page and pin but not the author's account details", () => {
     const [first] = formatCommentsForAgent(comments, { ownerUserId });
     expect(first).toEqual({
@@ -95,6 +100,7 @@ describe("formatCommentsForAgent", () => {
       nodeId: "k3f9a2",
       author: "Priya Raman",
       fromReviewer: true,
+      canResolve: false,
       body: "Comment open-home",
       pin: { x: 120, y: 480 },
       resolved: false,

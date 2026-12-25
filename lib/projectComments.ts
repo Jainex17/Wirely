@@ -119,8 +119,14 @@ export const formatCommentsForAgent = (
       // Pass as get_page's nodeId to read exactly the element the comment is about.
       ...(comment.nodeId ? { nodeId: comment.nodeId } : {}),
       author: comment.authorName,
-      // From someone the owner invited, see canAgentResolve.
+      // From someone the owner invited, whose comment may not be the agent's to close.
       fromReviewer: comment.authorUserId !== ownerUserId,
+      canResolve: canAgentResolve({
+        authorUserId: comment.authorUserId,
+        ownerUserId,
+        isSentToAgent: Boolean(comment.agent),
+        isUserAsked: false,
+      }),
       body: comment.body,
       pin: { x: comment.x, y: comment.y },
       resolved: comment.resolvedAt !== null,

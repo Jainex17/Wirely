@@ -32,16 +32,20 @@ export const getAgentFeedbackState = async (projectId: string) => {
   }
 };
 
-/** Who wrote a comment and whether the owner sent it to the agent. Null when it is not on the project. */
+/** What decides whether an agent may resolve a comment. Null when it is not on the project. */
 export const getCommentStanding = async (projectId: string, commentId: string) => {
   const db = getDb();
   const [comment] = await db
-    .select({ authorUserId: projectComments.authorUserId })
+    .select({ authorUserId: projectComments.authorUserId, resolvedAt: projectComments.resolvedAt })
     .from(projectComments)
     .where(and(eq(projectComments.id, commentId), eq(projectComments.projectId, projectId)));
   if (!comment) return null;
   const { statusByComment } = await getAgentFeedbackState(projectId);
-  return { ...comment, isSentToAgent: statusByComment.has(commentId) };
+  return {
+    authorUserId: comment.authorUserId,
+    isResolved: comment.resolvedAt !== null,
+    isSentToAgent: statusByComment.has(commentId),
+  };
 };
 
 /** Queues a comment for the agent, again if one already took it. False when it is not on the project. */

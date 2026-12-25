@@ -23,7 +23,7 @@ export const BLOG_POSTS = [
     slug: "comments-for-your-agent",
     title: "Comments your agent can fix",
     description:
-      "Pin comments on pages, share a review link for other people's comments, and have your agent fix and resolve each one.",
+      "Pin comments on pages, share a review link for other people's comments, and have your agent make the changes.",
     date: "2026-11-03",
     art: {
       src: "/blog/comments-for-your-agent",
