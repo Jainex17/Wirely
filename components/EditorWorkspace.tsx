@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { useIsProjectOwner } from "@/components/ProjectChrome";
 import { toast } from "@/components/ui/sonner";
 import { useHasOpened } from "@/hooks/useHasOpened";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@/lib/canvasScene";
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
+import { NOT_YOUR_FRAME } from "@/lib/projectMembers";
 import { isPageDeviceType, type ProjectTab } from "@/lib/types";
 import { type ReportedNode, requestTextEdit } from "@/lib/nodePicker";
 import { readCompareLink, readNodeLink, stampNodeIds } from "@/lib/pageNodes";
@@ -191,6 +193,7 @@ export default function EditorWorkspace({
     [beginSaving, endSaving, projectId, renamePage],
   );
 
+  const isOwner = useIsProjectOwner();
   const handleDeletePage = useCallback(
     async (pageId: string) => {
       const page = useEditorStore
@@ -198,7 +201,9 @@ export default function EditorWorkspace({
         .pages.find((candidate) => candidate.id === pageId);
       if (!page) return;
 
-      deletePage(pageId);
+      // An editor may not be allowed to, so their frame goes once the server agrees.
+      const isSure = isOwner || !projectId;
+      if (isSure) deletePage(pageId);
 
       if (!projectId) return;
 
@@ -208,12 +213,21 @@ export default function EditorWorkspace({
           method: "DELETE",
         });
 
+        if (response.status === 403) {
+          toast.error(NOT_YOUR_FRAME);
+          return;
+        }
         if (!response.ok) {
           throw new Error(`Delete failed with status ${response.status}`);
         }
+        if (!isSure) deletePage(pageId);
         toast.success("Frame deleted.");
       } catch (error) {
         logger.error("pages_delete_failed", { pageId, projectId, error });
+        if (!isSure) {
+          toast.error("Could not delete frame. Try again.");
+          return;
+        }
         toast.error("Could not delete frame. Restoring latest server data.");
 
         try {
@@ -251,7 +265,7 @@ export default function EditorWorkspace({
         endSaving();
       }
     },
-    [beginSaving, deletePage, endSaving, hydrateProject, projectId],
+    [beginSaving, deletePage, endSaving, hydrateProject, isOwner, projectId],
   );
 
   useEffect(() => {
@@ -323,7 +337,7 @@ export default function EditorWorkspace({
   /** Saves a pen tool edit, recorded so Cmd+Z can take it back. */
   const commitCanvasEdit = useCallback(
     (pageId: string, html: string) => {
-      if (projectId) commitPageEdit(projectId, pageId, () => html);
+      if (projectId) commitPageEdit(projectId, pageId, () => html, { canRepeat: false });
     },
     [projectId],
   );
@@ -340,7 +354,7 @@ export default function EditorWorkspace({
         commitPagesEdit(
           projectId,
           Object.fromEntries(result.map(({ pageId, html }) => [pageId, () => html])),
-          { record: false },
+          { record: false, canRepeat: false },
         );
       }
     },

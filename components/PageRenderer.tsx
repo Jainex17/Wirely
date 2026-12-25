@@ -2043,22 +2043,24 @@ export default React.memo(function PageRenderer({
                   }
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && commentDraft.body.trim()) {
-                      void postComment(event.metaKey || event.ctrlKey);
+                      void postComment(projectChrome?.isOwner === true && (event.metaKey || event.ctrlKey));
                     }
                     if (event.key === "Escape") setCommentDraft(null);
                   }}
                   className="min-w-0 w-52 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
                 />
-                <button
-                  type="button"
-                  onClick={() => void postComment(true)}
-                  disabled={!commentDraft.body.trim() || isPostingComment}
-                  data-tip="Send to your agent (Cmd+Enter)"
-                  aria-label="Send to your agent"
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full text-foreground transition-transform hover:bg-accent active:scale-95 disabled:opacity-50"
-                >
-                  <Bot className="h-4 w-4" />
-                </button>
+                {projectChrome?.isOwner ? (
+                  <button
+                    type="button"
+                    onClick={() => void postComment(true)}
+                    disabled={!commentDraft.body.trim() || isPostingComment}
+                    data-tip="Send to your agent (Cmd+Enter)"
+                    aria-label="Send to your agent"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-full text-foreground transition-transform hover:bg-accent active:scale-95 disabled:opacity-50"
+                  >
+                    <Bot className="h-4 w-4" />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void postComment()}

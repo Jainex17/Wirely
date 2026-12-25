@@ -89,6 +89,8 @@ export default async function WirePage({ params }: WirePageProps) {
   return (
     <ProjectEditor
       projectTitle={projectTitle}
+      isOwner={projectDetail.project.role === "owner"}
+      currentUserId={sessionUser.id}
       wire={{
         wireId: resolvedParams.id,
         sessionUser: accountUser,

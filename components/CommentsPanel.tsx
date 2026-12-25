@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
+import { ProjectChromeContext } from "@/components/ProjectChrome";
 import { CommentCard, numberCommentsByPage } from "@/components/ReviewComments";
 import { toast } from "@/components/ui/sonner";
 import { buildListenPrompt } from "@/lib/agentFeedback";
@@ -146,6 +147,8 @@ export default function CommentsPanel({ projectId }: { projectId: string }) {
       focusComment: state.focusComment,
     })),
   );
+  const chrome = use(ProjectChromeContext);
+  const isOwner = chrome?.isOwner ?? false;
   const [showResolved, setShowResolved] = useState(false);
   const activeRowRef = useRef<HTMLLIElement | null>(null);
 
@@ -181,7 +184,7 @@ export default function CommentsPanel({ projectId }: { projectId: string }) {
           Show resolved
         </label>
       </div>
-      <AgentStatus projectId={projectId} />
+      {isOwner ? <AgentStatus projectId={projectId} /> : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {groups.length === 0 ? (
           <p className="px-1 py-2 text-xs text-muted-foreground">
@@ -211,7 +214,7 @@ export default function CommentsPanel({ projectId }: { projectId: string }) {
                     <CommentCard
                       comment={comment}
                       number={numbers.get(comment.id) ?? 0}
-                      canDelete
+                      canDelete={isOwner || comment.authorUserId === chrome?.currentUserId}
                       canResolve
                       onDelete={() => void updateProjectComment(projectId, comment, "delete")}
                       onToggleResolved={() =>
@@ -219,7 +222,9 @@ export default function CommentsPanel({ projectId }: { projectId: string }) {
                           resolved: comment.resolvedAt === null,
                         })
                       }
-                      onSendToAgent={(send) => void sendCommentToAgent(projectId, comment, send)}
+                      onSendToAgent={
+                        isOwner ? (send) => void sendCommentToAgent(projectId, comment, send) : undefined
+                      }
                     />
                   </li>
                 ))}

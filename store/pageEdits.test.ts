@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { toast } from "@/components/ui/sonner";
-import { removeNode } from "@/lib/pageTree";
+import { htmlHistory } from "@/lib/htmlHistory";
+import { getNodeText, setNodeText, stampNodeIds } from "@/lib/pageNodes";
+import { insertNode, removeNode } from "@/lib/pageTree";
 import { createPixelGrid, pixelGridToHtml, readPixelGrid, writePixelGrid } from "@/lib/pixelArt";
 import {
   applyPartToAllCopies,
@@ -47,36 +49,130 @@ const pageIds = () => useEditorStore.getState().pages.map((page) => page.id);
 /** Paints one cell, as the pixel pen saves it. */
 const paintCell = (index: number, color: string) => (html: string) => {
   const grid = readPixelGrid(html);
-  if (!grid) return null;
+  if (grid?.width !== 8) return null;
   grid.cells[index] = color;
   return writePixelGrid(html, grid);
 };
 
+/** A server holding one page. It saves only onto the HTML it holds, and answers its first save last. */
+const sharedServer = (html: string) => {
+  const server = { html, saves: 0 };
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    if (init?.method !== "PATCH") throw new Error("Only saves are expected.");
+    const [page] = (JSON.parse(String(init.body)) as { pages: Array<{ htmlContent: string; expectedHtmlContent: string }> }).pages;
+    server.saves += 1;
+    await new Promise((resolve) => setTimeout(resolve, server.saves === 1 ? 30 : 1));
+    if (page.expectedHtmlContent !== server.html) return Response.json({ htmlContent: server.html }, { status: 409 });
+    server.html = page.htmlContent;
+    return Response.json({ success: true });
+  }) as typeof fetch;
+  return server;
+};
+
+const settle = async () => {
+  while (useEditorStore.getState().pendingSaveCount > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
+describe("two people editing one frame", () => {
+  const PAGE = '<h1 data-wirely-id="t1">Title</h1><p data-wirely-id="p1">Text</p>';
+  const setTitle = (html: string) => setNodeText(html, "t1", "Mine");
+  const open = () => {
+    resetStore();
+    useEditorStore.getState().setPageHtml("page-1", PAGE);
+  };
+
+  it("keeps both changes when they touch different elements", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", setTitle);
+    await settle();
+    expect(server.html).toContain(">Mine<");
+    expect(server.html).toContain(">Theirs<");
+    expect(useEditorStore.getState().pages[0].iframeHtml).toBe(server.html);
+  });
+
+  it("keeps both changes on a page whose elements never got ids", async () => {
+    const plain = "<h1>Title</h1><p>Text</p>";
+    resetStore();
+    useEditorStore.getState().setPageHtml("page-1", plain);
+    const titleId = /data-wirely-id="([^"]+)"/.exec(stampNodeIds(plain))![1];
+    const server = sharedServer("<h1>Title</h1><p>Theirs</p>");
+    commitPageEdit("project", "page-1", (html) => setNodeText(html, titleId, "Mine"));
+    await settle();
+    expect(server.html).toContain(">Mine</h1>");
+    expect(server.html).toContain(">Theirs</p>");
+  });
+
+  it("keeps the id of an element it added, which is what is picked", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    let picked = "";
+    const next = commitPageEdit("project", "page-1", (html) => {
+      const result = insertNode(html, "p1", "after", "<p>New</p>");
+      picked ||= result!.newId!;
+      return result!.html;
+    });
+    expect(next).toContain(`data-wirely-id="${picked}"`);
+    await settle();
+    expect(server.html).toContain(">Theirs<");
+    expect(getNodeText(server.html, picked)).toBe("New");
+  });
+
+  it("undoes a merged edit and leaves the other person's", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", setTitle);
+    await settle();
+    const undone = htmlHistory.step("undo", () => useEditorStore.getState().pages[0].iframeHtml);
+    if (!undone || undone === "stale") throw new Error("nothing to undo");
+    expect(undone[0].html).toContain(">Title<");
+    expect(undone[0].html).toContain(">Theirs<");
+    expect(server.saves).toBe(2);
+  });
+
+  it("undoes two quick edits one by one after both were merged", async () => {
+    open();
+    sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", setTitle);
+    commitPageEdit("project", "page-1", (html) => setNodeText(html, "t1", "Mine again"));
+    await settle();
+    const titles = [];
+    for (let step = 0; step < 2; step += 1) {
+      const undone = htmlHistory.step("undo", () => useEditorStore.getState().pages[0].iframeHtml);
+      if (!undone || undone === "stale") throw new Error("nothing to undo");
+      useEditorStore.getState().setPageHtml("page-1", undone[0].html);
+      titles.push(getNodeText(undone[0].html, "t1"));
+      expect(undone[0].html).toContain(">Theirs<");
+    }
+    expect(titles).toEqual(["Mine", "Title"]);
+  });
+
+  it("shows the other person's version when the change no longer fits", async () => {
+    open();
+    const server = sharedServer("<main>Rewritten</main>");
+    commitPageEdit("project", "page-1", setTitle);
+    await settle();
+    expect(server.html).toBe("<main>Rewritten</main>");
+    expect(useEditorStore.getState().pages[0].iframeHtml).toBe("<main>Rewritten</main>");
+  });
+
+  it("never writes a whole older page over a newer one", async () => {
+    open();
+    const server = sharedServer(PAGE.replace("Text", "Theirs"));
+    commitPageEdit("project", "page-1", () => PAGE.replace("Title", "Undone"), { record: false, canRepeat: false });
+    await settle();
+    expect(server.html).toBe(PAGE.replace("Text", "Theirs"));
+  });
+});
+
 describe("drawing on a sprite", () => {
   const blank = pixelGridToHtml(createPixelGrid(8, 8));
-
-  /** A server holding one sprite. It saves only onto the HTML it holds, and answers its first save last. */
-  const spriteServer = () => {
-    const server = { html: blank, saves: 0 };
-    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-      if (init?.method !== "PATCH") return Response.json({ pages: [{ id: "page-1", htmlContent: server.html }] });
-      const [page] = (JSON.parse(String(init.body)) as { pages: Array<{ htmlContent: string; expectedHtmlContent: string }> }).pages;
-      server.saves += 1;
-      await new Promise((resolve) => setTimeout(resolve, server.saves === 1 ? 30 : 1));
-      if (page.expectedHtmlContent !== server.html) return new Response(null, { status: 409 });
-      server.html = page.htmlContent;
-      return Response.json({ success: true });
-    }) as typeof fetch;
-    return server;
-  };
+  const spriteServer = () => sharedServer(blank);
 
   const openSprite = () => {
     resetStore();
     useEditorStore.getState().setPageHtml("page-1", blank);
-  };
-
-  const settle = async () => {
-    while (useEditorStore.getState().pendingSaveCount > 0) await new Promise((resolve) => setTimeout(resolve, 5));
   };
 
   it("keeps every quick stroke, in order", async () => {
@@ -101,15 +197,14 @@ describe("drawing on a sprite", () => {
     expect(useEditorStore.getState().pages[0].iframeHtml).toBe(server.html);
   });
 
-  it("puts the stroke back when an agent replaced the sprite", async () => {
+  it("drops the stroke and shows the new sprite when an agent replaced it", async () => {
     openSprite();
     const server = spriteServer();
     server.html = pixelGridToHtml(createPixelGrid(16, 16));
     commitPageEdit("project", "page-1", paintCell(0, "#ff0000"));
     await settle();
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    expect(readPixelGrid(server.html)!.width).toBe(16);
-    expect(readPixelGrid(useEditorStore.getState().pages[0].iframeHtml ?? "")!.cells[0]).toBeNull();
+    expect(readPixelGrid(server.html)!.cells[0]).toBeNull();
+    expect(useEditorStore.getState().pages[0].iframeHtml).toBe(server.html);
   });
 });
 

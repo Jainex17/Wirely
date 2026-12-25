@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, Component, Trash2 } from "lucide-react";
+import { useIsProjectOwner } from "@/components/ProjectChrome";
 import { toast } from "@/components/ui/sonner";
 import type { ComponentsStatus } from "@/hooks/useProjectComponents";
 import type { ProjectComponent } from "@/lib/components";
@@ -24,6 +25,7 @@ export default function ComponentsFolder({
   copyCounts: ReadonlyMap<string, number>;
 }) {
   const components = useEditorStore((state) => state.components);
+  const isOwner = useIsProjectOwner();
   const [isOpen, setIsOpen] = useState(true);
 
   const remove = async (component: ProjectComponent) => {
@@ -86,15 +88,17 @@ export default function ComponentsFolder({
                     {copyCounts.get(component.id.toLowerCase()) ?? 0}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void remove(component)}
-                  aria-label={`Delete ${component.name}`}
-                  data-tip="Delete"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {isOwner ? (
+                  <button
+                    type="button"
+                    onClick={() => void remove(component)}
+                    aria-label={`Delete ${component.name}`}
+                    data-tip="Delete"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
               </div>
             ))
           )}

@@ -28,7 +28,7 @@ export async function POST(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "This frame has no design yet." }, { status: 409 });
     }
 
-    const { path, expiresAt } = createPageSharePath(page.id);
+    const { path, expiresAt } = createPageSharePath(page.id, sessionUser.id);
     return NextResponse.json(
       { url: `${new URL(request.url).origin}${path}`, expiresAt },
       { headers: { "Cache-Control": "no-store" } },

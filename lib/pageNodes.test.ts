@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  carryNodeIds,
   buildNodeLink,
   diffPageNodes,
   findNodeSpan,
@@ -291,5 +292,27 @@ describe("diffPageNodes", () => {
     expect(diffPageNodes(agentHtml, stampNodeIds(agentHtml))).toEqual([]);
     const [change] = diffPageNodes(agentHtml, edited);
     expect(change?.after).toEndWith(">Plans");
+  });
+});
+
+describe("carryNodeIds", () => {
+  const from = '<main data-wirely-id="m"><p data-wirely-id="a">One</p><p data-wirely-id="b" class="x">Two</p><img data-wirely-id="i" src="1.png"></main>';
+  const plain = from.replace(/ data-wirely-id="[^"]*"/g, "");
+
+  it("carries ids over changed text and attributes", () => {
+    expect(carryNodeIds(plain, from)).toBe(from);
+    expect(carryNodeIds(plain.replace("Two", "Second"), from)).toBe(from.replace("Two", "Second"));
+    expect(carryNodeIds(plain.replace('class="x"', 'class="y"'), from)).toBe(from.replace('class="x"', 'class="y"'));
+  });
+
+  it("leaves a page alone when it cannot be sure which element is which", () => {
+    const unsure = [
+      plain.replace("<p>One</p>", "<p>New</p><p>One</p>"),
+      plain.replace("One", "tmp").replace("Two", "One").replace("tmp", "Two"),
+      plain.replace("<p>One</p>", "<h2>One</h2>"),
+      plain.replace("<p>One</p>", '<p class="z">Changed</p>'),
+      plain.replace("<p>One</p>", '<p data-wirely-id="other">One</p>'),
+    ];
+    for (const html of unsure) expect(carryNodeIds(html, from)).toBe(html);
   });
 });

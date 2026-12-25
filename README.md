@@ -80,6 +80,9 @@ are on the [setup page](https://www.wirely.site/docs).
 
 - **Build a clickable prototype.** Link pages together, by hand or through your agent, then press
   Play to click through them or present them full screen.
+- **Work with your team.** Invite people by email to edit a project. They open it in the same
+  editor, and their agents can work in it too. When two people change one frame, both changes are
+  kept. Only the owner can delete the project or frames other people made.
 - **Collect feedback.** Press C and click any element to comment, or send a review link so other
   people can pin comments. Your agent can read them all. It leaves other people's comments open
   until you resolve them, send them to it, or ask it to.

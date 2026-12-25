@@ -1,8 +1,9 @@
 "use client";
 
-import { memo, useEffect, useRef } from "react";
+import { memo, use, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { sendCommentToAgent, updateProjectComment } from "@/components/CommentsPanel";
+import { ProjectChromeContext } from "@/components/ProjectChrome";
 import { CommentCard, CommentPin } from "@/components/ReviewComments";
 import { useEditorStore } from "@/store/useEditorStore";
 
@@ -28,6 +29,8 @@ export default memo(function CanvasCommentPins({
   const activeId = pageComments.some((comment) => comment.id === activeCommentId)
     ? activeCommentId
     : null;
+  const chrome = use(ProjectChromeContext);
+  const isOwner = chrome?.isOwner ?? false;
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -65,13 +68,13 @@ export default memo(function CanvasCommentPins({
             <CommentCard
               comment={comment}
               number={index + 1}
-              canDelete
+              canDelete={isOwner || comment.authorUserId === chrome?.currentUserId}
               canResolve
               onDelete={() => void updateProjectComment(projectId, comment, "delete")}
               onToggleResolved={() =>
                 void updateProjectComment(projectId, comment, { resolved: true })
               }
-              onSendToAgent={(send) => void sendCommentToAgent(projectId, comment, send)}
+              onSendToAgent={isOwner ? (send) => void sendCommentToAgent(projectId, comment, send) : undefined}
             />
           </div>
         ) : null}

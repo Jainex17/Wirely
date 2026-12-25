@@ -1,9 +1,11 @@
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { type AccessibleProject, getOwnedProject, getProjectForUser } from "@/lib/db/queries/access";
 import {
   projectPages,
   projectPageTabs,
+  projectSelections,
   projectTabs,
   projects,
 } from "@/lib/db/schema";
@@ -18,17 +20,6 @@ import {
 
 type Db = ReturnType<typeof getDb>;
 export type Queryable = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
-
-// Not imported from queries/projects.ts, which imports this module for the
-// tab of a new page. Two small statements beat a module cycle.
-const ownsProject = async (db: Queryable, projectId: string, userId: string) => {
-  const [row] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-  return row !== undefined;
-};
 
 /**
  * Holds the project's tab and arrangement writes one at a time until the
@@ -90,12 +81,16 @@ export const getProjectTabState = async (projectId: string, pageIds: string[]) =
 
 /**
  * The tab a new page goes on: the requested tab when it is the project's,
- * otherwise the tab an editor showed last, which is the canvas the user is
- * watching while an agent writes. Null means write no assignment, which puts
+ * otherwise the one this person last had open, which is the canvas they are
+ * watching while their agent writes. Null means write no assignment, which puts
  * the page on the first tab, and is also the answer on a database without
  * the tables yet.
  */
-export const resolveNewPageTab = async (projectId: string, requestedTabId?: string) => {
+export const resolveNewPageTab = async (
+  { id: projectId, role }: Pick<AccessibleProject, "id" | "role">,
+  userId: string,
+  requestedTabId?: string,
+) => {
   const db = getDb();
   try {
     if (requestedTabId) {
@@ -107,6 +102,10 @@ export const resolveNewPageTab = async (projectId: string, requestedTabId?: stri
         .limit(1);
       if (tab) return tab.id;
     }
+    const theirs = await readOpenedTab(projectId, userId);
+    // The times on the tabs are the owner's, so an editor who never opened the
+    // project gets the first tab, not the one the owner is looking at.
+    if (theirs || role !== "owner") return theirs;
     const [opened] = await db
       .select({ id: projectTabs.id })
       .from(projectTabs)
@@ -120,7 +119,28 @@ export const resolveNewPageTab = async (projectId: string, requestedTabId?: stri
   }
 };
 
-/** Records that an editor is showing the tab, so agent pages land on it. */
+/** The tab this person last had open, or null when it is gone or was never recorded. */
+const readOpenedTab = async (projectId: string, userId: string) => {
+  try {
+    const [row] = await getDb()
+      .select({ id: projectTabs.id })
+      .from(projectSelections)
+      .innerJoin(projectTabs, eq(projectTabs.id, projectSelections.tabId))
+      .where(
+        and(
+          eq(projectSelections.projectId, projectId),
+          eq(projectSelections.userId, userId),
+          eq(projectTabs.projectId, projectId),
+        ),
+      );
+    return row?.id ?? null;
+  } catch (error) {
+    if (isMissingRelationError(error)) return null;
+    throw error;
+  }
+};
+
+/** Records the tab a person has open, so pages their own agent adds land where they are looking. */
 export const markTabOpenedForUser = async ({
   projectId,
   userId,
@@ -131,17 +151,29 @@ export const markTabOpenedForUser = async ({
   tabId: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  const project = await getProjectForUser(projectId, userId);
+  if (!project) return null;
 
-  return db.transaction(async (tx) => {
+  const opened = await db.transaction(async (tx) => {
     await ensureDefaultTab(tx, projectId);
-    const [tab] = await tx
-      .update(projectTabs)
-      .set({ openedAt: new Date() })
-      .where(and(eq(projectTabs.id, tabId), eq(projectTabs.projectId, projectId)))
-      .returning({ id: projectTabs.id });
+    // The tab's own time is the owner's, for a database without the table below.
+    const isTab = and(eq(projectTabs.id, tabId), eq(projectTabs.projectId, projectId));
+    const [tab] =
+      project.role === "owner"
+        ? await tx.update(projectTabs).set({ openedAt: new Date() }).where(isTab).returning({ id: projectTabs.id })
+        : await tx.select({ id: projectTabs.id }).from(projectTabs).where(isTab);
     return tab ?? null;
   });
+  if (opened) {
+    await db
+      .insert(projectSelections)
+      .values({ projectId, userId, tabId })
+      .onConflictDoUpdate({ target: [projectSelections.projectId, projectSelections.userId], set: { tabId } })
+      .catch((error: unknown) => {
+        if (!isMissingRelationError(error)) throw error;
+      });
+  }
+  return opened;
 };
 
 /** Writes a page's assignment. The tab must be known to belong to the project. */
@@ -169,7 +201,7 @@ export const createProjectTabForUser = async ({
   reuseByName?: boolean;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);
@@ -206,7 +238,7 @@ export const renameProjectTabForUser = async ({
   name: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   return db.transaction(async (tx) => {
     await ensureDefaultTab(tx, projectId);
@@ -226,7 +258,8 @@ export type DeleteTabResult =
 
 /**
  * Deletes a tab and every page on it. Refuses to leave the project without a
- * tab or without a page, since both are states the editor cannot show.
+ * tab or without a page, since both are states the editor cannot show. For the
+ * project's owner, since deleting has no undo.
  */
 export const deleteProjectTabForUser = async ({
   projectId,
@@ -238,7 +271,7 @@ export const deleteProjectTabForUser = async ({
   tabId: string;
 }): Promise<DeleteTabResult> => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return { ok: false, reason: "not_found" };
+  if (!(await getOwnedProject(projectId, userId))) return { ok: false, reason: "not_found" };
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);
@@ -289,7 +322,7 @@ export const movePageToTabForUser = async ({
   tabId: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return "not_found" as const;
+  if (!(await getProjectForUser(projectId, userId))) return "not_found" as const;
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);

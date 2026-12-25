@@ -41,7 +41,7 @@ export async function PUT(request: Request, context: RouteContext) {
       if (!project) {
         return NextResponse.json({ error: "Project not found." }, { status: 404 });
       }
-      await saveCanvasSelection(projectId, null, nodeIds.length > 0 ? nodeIds.join(",") : null);
+      await saveCanvasSelection(projectId, sessionUser.id, null, nodeIds.length > 0 ? nodeIds.join(",") : null);
       return new Response(null, { status: 204 });
     }
 
@@ -58,7 +58,7 @@ export async function PUT(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Page not found." }, { status: 404 });
     }
 
-    await saveCanvasSelection(projectId, page.id, nodeId);
+    await saveCanvasSelection(projectId, sessionUser.id, page.id, nodeId);
     return new Response(null, { status: 204 });
   } catch (error) {
     // Before the migration runs, selection is not shared with agents.

@@ -3,6 +3,7 @@ import { isPageDeviceType } from "@/lib/types";
 import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
 import { prepareArtboardHtml } from "@/lib/vectorArtboard";
 import {
+  getProjectPageForUser,
   createProjectPageForUser,
   listProjectPageChangesForUser,
   listProjectPagesForUser,
@@ -205,7 +206,20 @@ export async function PATCH(request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Page not found." }, { status: 404 });
     }
     if (updated === "conflict") {
-      return NextResponse.json({ error: "A page changed since this edit. Nothing was saved." }, { status: 409 });
+      // One page's edit can be made again on the version that is there. The whole
+      // project's pages can be more than the host lets a response hold.
+      const [only] = pages;
+      const latest =
+        pages.length === 1
+          ? await getProjectPageForUser({ projectId, pageId: only.pageId, userId: sessionUser.id })
+          : null;
+      return NextResponse.json(
+        {
+          error: "A page changed since this edit. Nothing was saved.",
+          ...(latest ? { htmlContent: latest.htmlContent } : {}),
+        },
+        { status: 409 },
+      );
     }
 
     // The editor already holds what it saved, so the HTML is not sent back.

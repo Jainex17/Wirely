@@ -79,6 +79,12 @@ const getSessionUserFromClerk = async (): Promise<SessionUser | null> => {
   return syncSessionUserFromClerk({ authSub: userId, sessionClaims });
 };
 
+/** The signed-in person's emails that Clerk has verified, lowercase. Calls Clerk. */
+export const getVerifiedEmails = async (): Promise<string[]> =>
+  ((await currentUser())?.emailAddresses ?? []).flatMap((email) =>
+    email.verification?.status === "verified" ? [email.emailAddress.toLowerCase()] : [],
+  );
+
 export const getRequestSessionUser = async (): Promise<SessionUser | null> =>
   getSessionUserFromClerk();
 

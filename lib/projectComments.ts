@@ -81,17 +81,17 @@ export interface ProjectComment {
 export type CommentAgentStatus = "queued" | "delivered";
 
 /**
- * Whether an agent may resolve a comment. The owner's own comments are theirs
- * to hand out. One from someone they invited closes only on their word: they
- * sent it to the agent, or told the agent to resolve it. The server sees the
+ * Whether an agent may resolve a comment. The comments of the person it works
+ * for are theirs to hand out. Anyone else's closes only on that person's word:
+ * they sent it to the agent, or told the agent to resolve it. The server sees the
  * first. It has to take the agent's word for the second.
  */
 export const canAgentResolve = (comment: {
   authorUserId: string;
-  ownerUserId: string;
+  agentUserId: string;
   isSentToAgent: boolean;
   isUserAsked: boolean;
-}) => comment.authorUserId === comment.ownerUserId || comment.isSentToAgent || comment.isUserAsked;
+}) => comment.authorUserId === comment.agentUserId || comment.isSentToAgent || comment.isUserAsked;
 
 /**
  * Shapes review comments for an MCP agent: open ones only unless asked,
@@ -103,10 +103,10 @@ export const canAgentResolve = (comment: {
 export const formatCommentsForAgent = (
   comments: Array<ProjectComment & { pageTitle: string; deviceType: string }>,
   {
-    ownerUserId,
+    agentUserId,
     pageId,
     includeResolved = false,
-  }: { ownerUserId: string; pageId?: string; includeResolved?: boolean },
+  }: { agentUserId: string; pageId?: string; includeResolved?: boolean },
 ) =>
   comments
     .filter((comment) => includeResolved || comment.resolvedAt === null)
@@ -119,11 +119,11 @@ export const formatCommentsForAgent = (
       // Pass as get_page's nodeId to read exactly the element the comment is about.
       ...(comment.nodeId ? { nodeId: comment.nodeId } : {}),
       author: comment.authorName,
-      // From someone the owner invited, whose comment may not be the agent's to close.
-      fromReviewer: comment.authorUserId !== ownerUserId,
+      // From anyone but the person the agent works for, so it may not be the agent's to close.
+      fromReviewer: comment.authorUserId !== agentUserId,
       canResolve: canAgentResolve({
         authorUserId: comment.authorUserId,
-        ownerUserId,
+        agentUserId,
         isSentToAgent: Boolean(comment.agent),
         isUserAsked: false,
       }),

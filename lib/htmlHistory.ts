@@ -59,7 +59,18 @@ export const createHtmlHistory = () => {
     return steps;
   };
 
-  return { record, step };
+  /**
+   * Points an edit at the versions it was merged into, when someone else changed
+   * the page before it was saved. Undoing it then leaves their change.
+   */
+  const rebase = (from: PageHtmlChange, to: Pick<PageHtmlChange, "before" | "after">) => {
+    const change = undo
+      .flat()
+      .findLast((entry) => entry.pageId === from.pageId && entry.before === from.before && entry.after === from.after);
+    if (change) Object.assign(change, to);
+  };
+
+  return { record, step, rebase };
 };
 
 /** The editor's one history. Module state, so the inspector and the canvas share it. */

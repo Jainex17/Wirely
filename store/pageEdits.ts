@@ -22,7 +22,7 @@ import {
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
 import { freezeElement } from "@/lib/nodeFreeze";
-import { findNodeSpan, getNodeHtml, stampNodeIds } from "@/lib/pageNodes";
+import { carryNodeIds, findNodeSpan, getNodeHtml, keepAddedNodeIds, stampNodeIds } from "@/lib/pageNodes";
 import {
   appendToPage,
   carryIconStylesheet,
@@ -45,94 +45,96 @@ import { readArtboardSize } from "@/lib/vectorArtboard";
 import { getCanvasFrame } from "@/store/canvasDrop";
 import { useEditorStore } from "@/store/useEditorStore";
 
-type PageSave = { pageId: string; html: string; before: string };
+interface PageSave {
+  pageId: string;
+  html: string;
+  before: string;
+  /** Makes the same change to a newer version of the page. Without it, a newer version is a conflict. */
+  edit?: (html: string) => string | null;
+}
 
-const PIXEL_SAVE_ATTEMPTS = 4;
+const SAVE_ATTEMPTS = 4;
+const SAVE_TIMEOUT_MS = 30_000;
 
-/** The last save of each sprite, which the next one waits for. */
-const pixelSaves = new Map<string, Promise<void>>();
+/** Someone else changed the page first and the edit does not fit what is there now. */
+class PageConflictError extends Error {
+  constructor(readonly latest: { pageId: string; html: string } | null) {
+    super("The page changed since this edit.");
+  }
+}
 
-/**
- * Saves an edit to a sprite. Strokes come faster than saves finish and an agent
- * may be drawing on the same sprite, so saves go one at a time, each only onto
- * the HTML it was made from. When the server holds something else, the edit's
- * own cells are drawn on that instead.
- */
-const persistPixels = (projectId: string, { pageId, html, before }: PageSave) => {
-  const url = `/api/projects/${projectId}/pages`;
-  const save = async () => {
-    let expected = before;
-    let next = html;
-    for (let attempt = 0; attempt < PIXEL_SAVE_ATTEMPTS; attempt += 1) {
-      const response = await fetch(url, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pages: [{ id: pageId, htmlContent: next, expectedHtmlContent: expected }] }),
-      });
-      if (response.ok) {
-        // Shows what was merged in, unless a newer stroke is already on top.
-        const { pages, setPageHtml } = useEditorStore.getState();
-        const shown = pages.find((page) => page.id === pageId)?.iframeHtml;
-        if (next !== html && shown === html) setPageHtml(pageId, next);
-        return;
-      }
-      if (response.status !== 409) throw new Error(`Page save failed with status ${response.status}`);
-      const latest = await fetch(url, { cache: "no-store" });
-      const payload = (await latest.json().catch(() => null)) as {
-        pages?: Array<{ id: string; htmlContent: string }>;
-      } | null;
-      const current = payload?.pages?.find((page) => page.id === pageId)?.htmlContent;
-      const merged = current === undefined ? null : mergePixelEdit(current, before, html);
-      if (current === undefined || merged === null) throw new Error("The sprite changed into something else.");
-      expected = current;
-      next = merged;
-    }
-    throw new Error("The sprite kept changing.");
-  };
-  const saving = (pixelSaves.get(pageId) ?? Promise.resolve()).then(save);
-  // The next stroke saves whether or not this one did.
+/** The last save of each page, which the next one waits for, so quick edits land in order. */
+const pageSaves = new Map<string, Promise<unknown>>();
+
+const afterEarlierSaves = (pageIds: string[], save: () => Promise<void>) => {
+  const earlier = pageIds.flatMap((pageId) => pageSaves.get(pageId) ?? []);
+  const saving = earlier.length > 0 ? Promise.all(earlier).then(save) : save();
+  // The next edit saves whether or not this one did.
   const settled = saving.catch(() => undefined);
-  pixelSaves.set(pageId, settled);
+  for (const pageId of pageIds) pageSaves.set(pageId, settled);
   void settled.then(() => {
-    if (pixelSaves.get(pageId) === settled) pixelSaves.delete(pageId);
+    for (const pageId of pageIds) if (pageSaves.get(pageId) === settled) pageSaves.delete(pageId);
   });
   return saving;
 };
 
 /**
- * Saves one page through its own route, or several through the batch route,
- * which writes all of them or none. Counted in the editor's saving indicator.
- * Throws when the save fails.
+ * Saves pages all together or not at all, each only onto the HTML its edit was
+ * made from. A teammate or an agent may have written the page since, so a
+ * single page's edit is then made again on the version that is there: on a
+ * sprite its own cells, on any other page the edit itself. Counted in the
+ * editor's saving indicator. Throws when the save fails.
  */
 const persistPagesHtml = async (projectId: string, pages: PageSave[]) => {
   const { beginSaving, endSaving } = useEditorStore.getState();
+  const [only] = pages;
+  const save = async () => {
+    let next = pages.map(({ pageId, html, before }) => ({
+      id: pageId,
+      htmlContent: html,
+      expectedHtmlContent: before,
+    }));
+    for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt += 1) {
+      const response = await fetch(`/api/projects/${projectId}/pages`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pages: next }),
+        // A request that hangs would hold back every later edit to the frame.
+        signal: AbortSignal.timeout(SAVE_TIMEOUT_MS),
+      });
+      if (response.ok) {
+        // Shows what was merged in, unless a newer edit is already on top.
+        const { pages: shown, setPageHtml } = useEditorStore.getState();
+        const isShown = shown.find((page) => page.id === only.pageId)?.iframeHtml === only.html;
+        const [{ htmlContent, expectedHtmlContent }] = next;
+        if (htmlContent !== only.html) {
+          if (isShown) setPageHtml(only.pageId, htmlContent);
+          // Even under a newer edit, so undoing that one leads back to this one.
+          htmlHistory.rebase(
+            { pageId: only.pageId, before: only.before, after: only.html },
+            { before: expectedHtmlContent, after: htmlContent },
+          );
+        }
+        return;
+      }
+      if (response.status !== 409) throw new Error(`Page save failed with status ${response.status}`);
+      if (pages.length > 1) throw new PageConflictError(null);
+
+      const current = ((await response.json().catch(() => null)) as { htmlContent?: string } | null)?.htmlContent;
+      if (current === undefined) throw new PageConflictError(null);
+      const before = stampNodeIds(only.before);
+      const stamped = stampNodeIds(carryNodeIds(current, before));
+      const repeated = mergePixelEdit(current, only.before, only.html) ?? only.edit?.(stamped) ?? null;
+      const merged =
+        repeated && keepAddedNodeIds({ before: stamped, after: repeated }, { before, after: only.html });
+      if (merged === null) throw new PageConflictError({ pageId: only.pageId, html: current });
+      next = [{ id: only.pageId, htmlContent: merged, expectedHtmlContent: current }];
+    }
+    throw new Error("The page kept changing.");
+  };
   beginSaving();
   try {
-    const [only] = pages;
-    // Only an edit from one state of a sprite to another merges with itself.
-    if (pages.length === 1 && mergePixelEdit(only.before, only.before, only.html) !== null) {
-      await persistPixels(projectId, only);
-      return;
-    }
-    const response =
-      pages.length === 1
-        ? await fetch(`/api/projects/${projectId}/pages/${only.pageId}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ htmlContent: only.html }),
-          })
-        : await fetch(`/api/projects/${projectId}/pages`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              pages: pages.map(({ pageId, html, before }) => ({
-                id: pageId,
-                htmlContent: html,
-                expectedHtmlContent: before,
-              })),
-            }),
-          });
-    if (!response.ok) throw new Error(`Page save failed with status ${response.status}`);
+    await afterEarlierSaves(pages.map((page) => page.pageId), save);
   } finally {
     endSaving();
   }
@@ -143,6 +145,8 @@ interface CommitOptions {
   record?: boolean;
   /** True for an edit that renders a copy afresh, which may change its layout. */
   allowLayoutChange?: boolean;
+  /** False for an edit that writes a whole page it built earlier, which would undo anyone's newer change. */
+  canRepeat?: boolean;
   failureMessage?: string;
   invalidMessage?: string;
 }
@@ -166,6 +170,7 @@ export const commitPagesEdit = (
   {
     record = true,
     allowLayoutChange = false,
+    canRepeat = true,
     failureMessage = "Could not save the change. Try again.",
     invalidMessage = "This element changed on the frame. Pick it again.",
   }: CommitOptions = {},
@@ -198,7 +203,12 @@ export const commitPagesEdit = (
   if (record) htmlHistory.record(changed);
   persistPagesHtml(
     projectId,
-    changed.map(({ pageId, before, after }) => ({ pageId, html: after, before })),
+    changed.map(({ pageId, before, after }) => ({
+      pageId,
+      html: after,
+      before,
+      ...(canRepeat ? { edit: edits[pageId] } : {}),
+    })),
   ).catch((error: unknown) => {
     logger.error("page_edit_save_failed", { pageIds: changed.map(({ pageId }) => pageId), projectId, error });
     // The pages go back together or not at all. Putting back only the pages
@@ -206,10 +216,13 @@ export const commitPagesEdit = (
     // target while the source keeps a later edit made without it.
     const latest = useEditorStore.getState();
     const htmlOf = (pageId: string) => latest.pages.find((page) => page.id === pageId)?.iframeHtml;
+    const conflict = error instanceof PageConflictError ? error : null;
     if (changed.every(({ pageId, after }) => htmlOf(pageId) === after)) {
-      for (const { pageId, before } of changed) latest.setPageHtml(pageId, before);
+      for (const { pageId, before } of changed) {
+        latest.setPageHtml(pageId, conflict?.latest?.pageId === pageId ? conflict.latest.html : before);
+      }
     }
-    toast.error(failureMessage);
+    toast.error(conflict ? "This frame changed before your last edit was saved, so the edit was not kept." : failureMessage);
   });
   return result;
 };
@@ -729,7 +742,7 @@ export const applyPartToAllCopies = async (projectId: string) => {
       const wanted = renderChange(html, undone);
       // A frame edited since, even while the undo ran, keeps that edit.
       if (wanted === afterUndo || ![afterApply, afterUndo].includes(pageHtml(pageId) ?? "")) continue;
-      commitPageEdit(projectId, pageId, () => wanted, { record: false });
+      commitPageEdit(projectId, pageId, () => wanted, { record: false, canRepeat: false });
     }
   };
   toast.success(`Updated "${component.name}" on ${saved.pageCount} ${saved.pageCount === 1 ? "frame" : "frames"}.`, {

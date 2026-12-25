@@ -75,6 +75,16 @@ export default function CanvasDocsPage() {
         click through them, or present them full screen.
       </p>
 
+      <h2>Work with your team</h2>
+      <p>
+        Press <strong>Share</strong>, type a teammate&apos;s email, and send them the link Wirely
+        copies. It sends no email itself. The link only works for someone who signs in with that
+        email. They edit the same canvas as you, and their agent finds the project too. If you both
+        change one frame, both changes are kept. You can remove someone at any time, and they lose
+        access right away. Only you can delete the project, its pages, images, and components, or
+        frames someone else made.
+      </p>
+
       <h2>Collect feedback</h2>
       <p>
         Press C and click any element to pin a comment. Send a review link so other people can

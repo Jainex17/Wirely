@@ -8,6 +8,7 @@ import { movePageToTabForUser } from "@/lib/db/queries/tabs";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
+import { NOT_YOUR_FRAME } from "@/lib/projectMembers";
 import { isUuid } from "@/lib/projectComments";
 
 interface RouteContext {
@@ -110,6 +111,10 @@ export async function DELETE(_request: Request, context: RouteContext) {
 
     if (result.notFound) {
       return NextResponse.json({ error: "Page not found." }, { status: 404 });
+    }
+
+    if (result.isForbidden) {
+      return NextResponse.json({ error: NOT_YOUR_FRAME }, { status: 403 });
     }
 
     if (result.isLastPage) {

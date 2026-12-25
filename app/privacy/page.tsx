@@ -99,6 +99,11 @@ export default function PrivacyPage() {
           server loads that page.
         </li>
         <li>
+          <strong>People you invite to edit</strong> can see and change everything in that project,
+          its chat with the built-in models included. You see their name and email. Wirely keeps the
+          email you invited until you remove them or delete the project.
+        </li>
+        <li>
           <strong>People with a review link</strong> can see the pages of that project and leave
           comments while the link is on.
         </li>

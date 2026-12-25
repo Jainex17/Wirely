@@ -1,6 +1,7 @@
-import { and, asc, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
-import { projectPages, projectPrototypeFlows, projects } from "@/lib/db/schema";
+import { getProjectForUser } from "@/lib/db/queries/access";
+import { projectPages, projectPrototypeFlows } from "@/lib/db/schema";
 
 export interface PrototypeFlow {
   pageIds: string[];
@@ -18,12 +19,7 @@ export const getPrototypeFlowForProject = async (
 ): Promise<PrototypeFlow | null> => {
   const db = getDb();
 
-  const [project] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-  if (!project) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   const pages = await db
     .select({ id: projectPages.id })
@@ -70,12 +66,7 @@ export const upsertPrototypeFlowForProject = async ({
 }): Promise<PrototypeFlow | null> => {
   const db = getDb();
 
-  const [project] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-  if (!project) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   const pages = await db
     .select({ id: projectPages.id })

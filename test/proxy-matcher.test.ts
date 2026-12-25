@@ -41,6 +41,7 @@ const CLERK_URLS = [
   "/wire/123",
   "/wire/123/prototype",
   "/share/token",
+  "/invite/123",
   "/mcp/authorize",
   "/api/mcp/oauth/authorize",
   "/api/projects",

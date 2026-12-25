@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Copy, Loader2 } from "lucide-react";
+import ProjectPeople from "@/components/ProjectPeople";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,8 +17,8 @@ import { toast } from "@/components/ui/sonner";
 type ShareState = { status: "loading" } | { status: "ready"; url: string | null };
 
 /**
- * Turns the project's review link on and off. Anyone signed in to Wirely with
- * the link can see every page and pin comments, which show on the canvas.
+ * The owner's sharing: the people who can edit, and the review link, which lets
+ * anyone signed in to Wirely who has it see every page and pin comments.
  */
 export default function ShareProjectButton({ projectId }: { projectId: string }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -71,13 +72,26 @@ export default function ShareProjectButton({ projectId }: { projectId: string })
       <Dialog open={isOpen} onOpenChange={open}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Invite people to comment</DialogTitle>
+            <DialogTitle>Share this project</DialogTitle>
             <DialogDescription>
-              Anyone signed in to Wirely with this link can see every frame and leave comments,
-              which show as pins on your canvas. Your agent is told to leave their comments open
-              until you resolve them, send them to it, or ask it to.
+              Let teammates edit with you, or send a link to people who should only comment.
             </DialogDescription>
           </DialogHeader>
+          <section className="min-w-0 space-y-2">
+            <h3 className="text-sm font-medium text-foreground">Can edit</h3>
+            <p className="text-xs text-muted-foreground">
+              They and their agents can change every frame. Only you can delete the project or
+              frames other people made.
+            </p>
+            {isOpen ? <ProjectPeople projectId={projectId} /> : null}
+          </section>
+          <section className="min-w-0 space-y-2 border-t border-border pt-4">
+            <h3 className="text-sm font-medium text-foreground">Can comment</h3>
+            <p className="text-xs text-muted-foreground">
+              Anyone signed in to Wirely with this link can see every frame and leave comments.
+              Your agent is told to leave their comments open until you resolve them, send them to
+              it, or ask it to.
+            </p>
           {share.status === "loading" ? (
             <div className="flex justify-center py-4">
               <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -111,6 +125,7 @@ export default function ShareProjectButton({ projectId }: { projectId: string })
               Create review link
             </Button>
           )}
+          </section>
         </DialogContent>
       </Dialog>
     </>

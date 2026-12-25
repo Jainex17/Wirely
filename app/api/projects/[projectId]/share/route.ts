@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
-import { getProjectForUser } from "@/lib/db/queries/projects";
+import { getOwnedProject } from "@/lib/db/queries/access";
 import {
   disableProjectShare,
   enableProjectShare,
@@ -33,7 +33,7 @@ const handle =
       }
 
       const { projectId } = await context.params;
-      const project = await getProjectForUser(projectId, sessionUser.id);
+      const project = await getOwnedProject(projectId, sessionUser.id);
       if (!project) {
         return NextResponse.json({ error: "Project not found." }, { status: 404 });
       }
