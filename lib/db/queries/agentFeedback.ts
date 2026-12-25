@@ -32,6 +32,41 @@ export const getAgentFeedbackState = async (projectId: string) => {
   }
 };
 
+/** Who wrote a comment and whether it is resolved. Null when it is not on the project. */
+export const getCommentAuthor = async (projectId: string, commentId: string) => {
+  const [comment] = await getDb()
+    .select({ authorUserId: projectComments.authorUserId, resolvedAt: projectComments.resolvedAt })
+    .from(projectComments)
+    .where(and(eq(projectComments.id, commentId), eq(projectComments.projectId, projectId)));
+  return comment ?? null;
+};
+
+/**
+ * Resolves a comment on the strength of the owner having sent it to the agent.
+ * False when they did not. The lock on the send makes a cancel wait for this or
+ * this for the cancel, so a send the owner took back never closes a comment.
+ */
+export const resolveSentComment = async (projectId: string, commentId: string) => {
+  try {
+    return await getDb().transaction(async (tx) => {
+      // The comment first, as deleting one does, or the two could deadlock.
+      const comment = and(eq(projectComments.id, commentId), eq(projectComments.projectId, projectId));
+      await tx.select({ id: projectComments.id }).from(projectComments).where(comment).for("update");
+      const [send] = await tx
+        .select({ commentId: projectCommentSends.commentId })
+        .from(projectCommentSends)
+        .where(and(eq(projectCommentSends.commentId, commentId), eq(projectCommentSends.projectId, projectId)))
+        .for("update");
+      if (!send) return false;
+      await tx.update(projectComments).set({ resolvedAt: new Date() }).where(comment);
+      return true;
+    });
+  } catch (error) {
+    if (isMissingRelationError(error)) return false;
+    throw error;
+  }
+};
+
 /** Queues a comment for the agent, again if one already took it. False when it is not on the project. */
 export const sendCommentToAgent = async (projectId: string, commentId: string) => {
   const db = getDb();

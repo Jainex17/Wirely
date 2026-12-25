@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+  canAgentResolve,
   formatCommentsForAgent,
   MAX_COMMENT_CHARS,
   parseCommentInput,
@@ -35,7 +36,22 @@ describe("parseCommentInput", () => {
   });
 });
 
+describe("canAgentResolve", () => {
+  const reviewers = { authorUserId: "reviewer", ownerUserId: "owner", isSentToAgent: false, isUserAsked: false };
+
+  it("keeps a reviewer's comment open until the owner sends it or asks", () => {
+    expect(canAgentResolve(reviewers)).toBe(false);
+    expect(canAgentResolve({ ...reviewers, isSentToAgent: true })).toBe(true);
+    expect(canAgentResolve({ ...reviewers, isUserAsked: true })).toBe(true);
+  });
+
+  it("lets the agent resolve the owner's own comments", () => {
+    expect(canAgentResolve({ ...reviewers, authorUserId: "owner" })).toBe(true);
+  });
+});
+
 describe("formatCommentsForAgent", () => {
+  const ownerUserId = "user-owner";
   const comment = (id: string, page: string, resolvedAt: string | null) => ({
     id,
     pageId: page,
@@ -58,19 +74,24 @@ describe("formatCommentsForAgent", () => {
   ];
 
   it("returns open comments only unless resolved ones are asked for", () => {
-    expect(formatCommentsForAgent(comments, {}).map((c) => c.id)).toEqual([
+    expect(formatCommentsForAgent(comments, { ownerUserId }).map((c) => c.id)).toEqual([
       "open-home",
       "open-pricing",
     ]);
-    expect(formatCommentsForAgent(comments, { includeResolved: true })).toHaveLength(3);
+    expect(formatCommentsForAgent(comments, { ownerUserId, includeResolved: true })).toHaveLength(3);
   });
 
   it("narrows to one page", () => {
-    expect(formatCommentsForAgent(comments, { pageId }).map((c) => c.id)).toEqual(["open-home"]);
+    expect(formatCommentsForAgent(comments, { ownerUserId, pageId }).map((c) => c.id)).toEqual(["open-home"]);
+  });
+
+  it("says a reviewer's comment can be resolved once the owner sent it", () => {
+    const sent = formatCommentsForAgent([{ ...comments[0], agent: "queued" }], { ownerUserId });
+    expect(sent[0]).toMatchObject({ fromReviewer: true, canResolve: true });
   });
 
   it("gives the agent the page and pin but not the author's account details", () => {
-    const [first] = formatCommentsForAgent(comments, {});
+    const [first] = formatCommentsForAgent(comments, { ownerUserId });
     expect(first).toEqual({
       id: "open-home",
       pageId,
@@ -78,6 +99,8 @@ describe("formatCommentsForAgent", () => {
       deviceType: "desktop",
       nodeId: "k3f9a2",
       author: "Priya Raman",
+      fromReviewer: true,
+      canResolve: false,
       body: "Comment open-home",
       pin: { x: 120, y: 480 },
       resolved: false,

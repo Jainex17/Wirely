@@ -71,10 +71,11 @@ export default function ShareProjectButton({ projectId }: { projectId: string })
       <Dialog open={isOpen} onOpenChange={open}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Share for review</DialogTitle>
+            <DialogTitle>Invite people to comment</DialogTitle>
             <DialogDescription>
-              Anyone signed in to Wirely with this link can see every frame and leave comments.
-              Comments show as pins on your canvas.
+              Anyone signed in to Wirely with this link can see every frame and leave comments,
+              which show as pins on your canvas. Your agent is told to leave their comments open
+              until you resolve them, send them to it, or ask it to.
             </DialogDescription>
           </DialogHeader>
           {share.status === "loading" ? (

@@ -105,7 +105,7 @@ export default function DocsPage() {
           Pick an element on the canvas, copy its link, and paste it to your agent with the
           change you want. The agent edits that element and leaves the rest of the page alone.
         </li>
-        <li>Ask it to fix the review comments on a project. It reads them and resolves each one.</li>
+        <li>Ask it to fix the review comments on a project. It makes each change and leaves other people&apos;s comments for you to resolve.</li>
         <li>Ask it to link pages into a clickable prototype, then press Play.</li>
         <li>When you pick a page, ask the agent to build it in your codebase.</li>
       </ul>

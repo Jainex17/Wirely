@@ -81,7 +81,8 @@ are on the [setup page](https://www.wirely.site/docs).
 - **Build a clickable prototype.** Link pages together, by hand or through your agent, then press
   Play to click through them or present them full screen.
 - **Collect feedback.** Press C and click any element to comment, or send a review link so other
-  people can pin comments. Your agent can read and resolve them.
+  people can pin comments. Your agent can read them all. It leaves other people's comments open
+  until you resolve them, send them to it, or ask it to.
 - **Send comments to a running agent.** Ask your agent to wait for your feedback, then send comments
   from the canvas. It makes each change and resolves the comment while you keep looking.
 - **Use your own images.** Upload images to the project's Assets folder, or ask your agent to
