@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { getOwnedProject, getProjectForUser } from "@/lib/db/queries/access";
 import {
   projectPages,
   projectPageTabs,
@@ -18,17 +19,6 @@ import {
 
 type Db = ReturnType<typeof getDb>;
 export type Queryable = Db | Parameters<Parameters<Db["transaction"]>[0]>[0];
-
-// Not imported from queries/projects.ts, which imports this module for the
-// tab of a new page. Two small statements beat a module cycle.
-const ownsProject = async (db: Queryable, projectId: string, userId: string) => {
-  const [row] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-  return row !== undefined;
-};
 
 /**
  * Holds the project's tab and arrangement writes one at a time until the
@@ -131,7 +121,7 @@ export const markTabOpenedForUser = async ({
   tabId: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   return db.transaction(async (tx) => {
     await ensureDefaultTab(tx, projectId);
@@ -169,7 +159,7 @@ export const createProjectTabForUser = async ({
   reuseByName?: boolean;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);
@@ -206,7 +196,7 @@ export const renameProjectTabForUser = async ({
   name: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return null;
+  if (!(await getProjectForUser(projectId, userId))) return null;
 
   return db.transaction(async (tx) => {
     await ensureDefaultTab(tx, projectId);
@@ -226,7 +216,8 @@ export type DeleteTabResult =
 
 /**
  * Deletes a tab and every page on it. Refuses to leave the project without a
- * tab or without a page, since both are states the editor cannot show.
+ * tab or without a page, since both are states the editor cannot show. For the
+ * project's owner, since deleting has no undo.
  */
 export const deleteProjectTabForUser = async ({
   projectId,
@@ -238,7 +229,7 @@ export const deleteProjectTabForUser = async ({
   tabId: string;
 }): Promise<DeleteTabResult> => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return { ok: false, reason: "not_found" };
+  if (!(await getOwnedProject(projectId, userId))) return { ok: false, reason: "not_found" };
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);
@@ -289,7 +280,7 @@ export const movePageToTabForUser = async ({
   tabId: string;
 }) => {
   const db = getDb();
-  if (!(await ownsProject(db, projectId, userId))) return "not_found" as const;
+  if (!(await getProjectForUser(projectId, userId))) return "not_found" as const;
 
   return db.transaction(async (tx) => {
     await lockProjectTabs(tx, projectId);

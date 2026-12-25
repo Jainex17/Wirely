@@ -15,7 +15,7 @@ interface RouteContext {
   params: Promise<{ projectId: string; commentId: string }>;
 }
 
-const loadOwnedProject = async (context: RouteContext) => {
+const loadProject = async (context: RouteContext) => {
   const sessionUser = await getRequestSessionUser();
   if (!sessionUser) {
     return { response: NextResponse.json({ error: "Unauthenticated" }, { status: 401 }) };
@@ -28,18 +28,21 @@ const loadOwnedProject = async (context: RouteContext) => {
   return { project, commentId, userId: sessionUser.id };
 };
 
-/** Resolves or reopens a comment, or sends it to the owner's agent or takes that back. Owner only. */
+/** Resolves or reopens a comment. The owner can also send it to their agent, or take that back. */
 export async function PATCH(request: Request, context: RouteContext) {
   try {
-    const owned = await loadOwnedProject(context);
-    if ("response" in owned) return owned.response;
-    const { project, commentId } = owned;
+    const loaded = await loadProject(context);
+    if ("response" in loaded) return loaded.response;
+    const { project, commentId } = loaded;
 
     const parsed = await readJsonBodyWithLimit<{ resolved?: unknown; sendToAgent?: unknown }>(request);
     if (!parsed.ok) return parsed.response;
     const { resolved, sendToAgent } = parsed.data;
 
     if (typeof sendToAgent === "boolean") {
+      if (project.role !== "owner") {
+        return NextResponse.json({ error: "Only the project's owner can send comments to an agent." }, { status: 403 });
+      }
       const isDone = sendToAgent
         ? await sendCommentToAgent(project.id, commentId)
         : await cancelCommentSend(project.id, commentId);
@@ -66,17 +69,17 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-/** Deletes any comment on the project. Owner only. */
+/** Deletes a comment. The owner can delete any, an editor their own. */
 export async function DELETE(_request: Request, context: RouteContext) {
   try {
-    const owned = await loadOwnedProject(context);
-    if ("response" in owned) return owned.response;
+    const loaded = await loadProject(context);
+    if ("response" in loaded) return loaded.response;
 
     const deleted = await deleteProjectComment({
-      projectId: owned.project.id,
-      commentId: owned.commentId,
-      userId: owned.userId,
-      isOwner: true,
+      projectId: loaded.project.id,
+      commentId: loaded.commentId,
+      userId: loaded.userId,
+      isOwner: loaded.project.role === "owner",
     });
     if (!deleted) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });

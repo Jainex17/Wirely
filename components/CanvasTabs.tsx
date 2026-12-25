@@ -13,6 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { useIsProjectOwner } from "@/components/ProjectChrome";
 import { parseTabName } from "@/lib/projectTabs";
 import { cn } from "@/lib/utils";
 import { createTab, deleteTab, renameTab } from "@/store/tabActions";
@@ -60,6 +61,8 @@ export default function CanvasTabs({ projectId }: { projectId: string }) {
     if (name) void renameTab(projectId, editingTabId, name);
     setEditingTabId(null);
   };
+
+  const isOwner = useIsProjectOwner();
 
   const handleAdd = async () => {
     const tabId = await createTab(projectId);
@@ -163,7 +166,7 @@ export default function CanvasTabs({ projectId }: { projectId: string }) {
                     <span className="truncate">{tab.name}</span>
                   </button>
                 )}
-                {isEditing ? null : (
+                {isEditing || !isOwner ? null : (
                   <button
                     type="button"
                     aria-label={`Delete page ${tab.name}`}

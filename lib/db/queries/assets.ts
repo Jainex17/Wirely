@@ -1,6 +1,7 @@
 import { and, asc, count, eq, getTableColumns, sql, sum } from "drizzle-orm";
 
 import { getDb } from "@/lib/db/client";
+import { getOwnedProject, getProjectForUser } from "@/lib/db/queries/access";
 import { projectAssets, projects } from "@/lib/db/schema";
 import {
   AssetRejectedError,
@@ -16,16 +17,18 @@ void _data;
 
 export type ProjectAssetSummary = Omit<typeof projectAssets.$inferSelect, "data">;
 
-export const listProjectAssetsForUser = async (projectId: string, userId: string) =>
-  getDb()
+export const listProjectAssetsForUser = async (projectId: string, userId: string) => {
+  if (!(await getProjectForUser(projectId, userId))) return [];
+  return getDb()
     .select(assetSummaryColumns)
     .from(projectAssets)
-    .innerJoin(projects, eq(projects.id, projectAssets.projectId))
-    .where(and(eq(projectAssets.projectId, projectId), eq(projects.userId, userId)))
+    .where(eq(projectAssets.projectId, projectId))
     .orderBy(asc(projectAssets.createdAt));
+};
 
 /**
- * Compresses and stores an upload for a project the user owns. Throws
+ * Compresses and stores an upload for a project the user can edit. It counts
+ * against the owner's storage, whoever uploads it. Throws
  * AssetRejectedError with a message fit to show when the image cannot go in.
  */
 export const saveProjectAsset = async ({
@@ -39,6 +42,9 @@ export const saveProjectAsset = async ({
   name: string | null;
   bytes: Buffer;
 }): Promise<ProjectAssetSummary | null> => {
+  const project = await getProjectForUser(projectId, userId);
+  if (!project) return null;
+  const ownerId = project.userId;
   const image = await compressImage(bytes);
   if (image.data.byteLength > MAX_STORED_BYTES) {
     throw new AssetRejectedError(
@@ -47,16 +53,9 @@ export const saveProjectAsset = async ({
   }
 
   return getDb().transaction(async (tx) => {
-    // Holds this user's other uploads until this one commits, so two at once
+    // Holds the owner's other uploads until this one commits, so two at once
     // cannot both pass the limits on the same totals.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`asset-upload:${userId}`}))`);
-
-    const [project] = await tx
-      .select({ id: projects.id })
-      .from(projects)
-      .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-      .limit(1);
-    if (!project) return null;
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`asset-upload:${ownerId}`}))`);
 
     const [{ projectImageCount }] = await tx
       .select({ projectImageCount: count() })
@@ -66,7 +65,7 @@ export const saveProjectAsset = async ({
       .select({ userStoredBytes: sum(projectAssets.byteSize).mapWith(Number) })
       .from(projectAssets)
       .innerJoin(projects, eq(projects.id, projectAssets.projectId))
-      .where(eq(projects.userId, userId));
+      .where(eq(projects.userId, ownerId));
     const rejection = checkAssetQuota({
       projectImageCount,
       userStoredBytes: userStoredBytes ?? 0,
@@ -90,6 +89,7 @@ export const saveProjectAsset = async ({
   });
 };
 
+/** For the project's owner, since pages that use the image break and there is no undo. */
 export const deleteProjectAssetForUser = async ({
   projectId,
   assetId,
@@ -99,14 +99,8 @@ export const deleteProjectAssetForUser = async ({
   assetId: string;
   userId: string;
 }) => {
-  const db = getDb();
-  const [project] = await db
-    .select({ id: projects.id })
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-  if (!project) return false;
-  const deleted = await db
+  if (!(await getOwnedProject(projectId, userId))) return false;
+  const deleted = await getDb()
     .delete(projectAssets)
     .where(and(eq(projectAssets.id, assetId), eq(projectAssets.projectId, projectId)))
     .returning({ id: projectAssets.id });

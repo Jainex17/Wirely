@@ -37,7 +37,7 @@ describe("parseCommentInput", () => {
 });
 
 describe("canAgentResolve", () => {
-  const reviewers = { authorUserId: "reviewer", ownerUserId: "owner", isSentToAgent: false, isUserAsked: false };
+  const reviewers = { authorUserId: "reviewer", agentUserId: "owner", isSentToAgent: false, isUserAsked: false };
 
   it("keeps a reviewer's comment open until the owner sends it or asks", () => {
     expect(canAgentResolve(reviewers)).toBe(false);
@@ -51,7 +51,7 @@ describe("canAgentResolve", () => {
 });
 
 describe("formatCommentsForAgent", () => {
-  const ownerUserId = "user-owner";
+  const agentUserId = "user-owner";
   const comment = (id: string, page: string, resolvedAt: string | null) => ({
     id,
     pageId: page,
@@ -74,24 +74,24 @@ describe("formatCommentsForAgent", () => {
   ];
 
   it("returns open comments only unless resolved ones are asked for", () => {
-    expect(formatCommentsForAgent(comments, { ownerUserId }).map((c) => c.id)).toEqual([
+    expect(formatCommentsForAgent(comments, { agentUserId }).map((c) => c.id)).toEqual([
       "open-home",
       "open-pricing",
     ]);
-    expect(formatCommentsForAgent(comments, { ownerUserId, includeResolved: true })).toHaveLength(3);
+    expect(formatCommentsForAgent(comments, { agentUserId, includeResolved: true })).toHaveLength(3);
   });
 
   it("narrows to one page", () => {
-    expect(formatCommentsForAgent(comments, { ownerUserId, pageId }).map((c) => c.id)).toEqual(["open-home"]);
+    expect(formatCommentsForAgent(comments, { agentUserId, pageId }).map((c) => c.id)).toEqual(["open-home"]);
   });
 
   it("says a reviewer's comment can be resolved once the owner sent it", () => {
-    const sent = formatCommentsForAgent([{ ...comments[0], agent: "queued" }], { ownerUserId });
+    const sent = formatCommentsForAgent([{ ...comments[0], agent: "queued" }], { agentUserId });
     expect(sent[0]).toMatchObject({ fromReviewer: true, canResolve: true });
   });
 
   it("gives the agent the page and pin but not the author's account details", () => {
-    const [first] = formatCommentsForAgent(comments, { ownerUserId });
+    const [first] = formatCommentsForAgent(comments, { agentUserId });
     expect(first).toEqual({
       id: "open-home",
       pageId,

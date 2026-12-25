@@ -6,6 +6,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -115,6 +116,34 @@ export const projects = pgTable(
   }),
 );
 
+/**
+ * People the owner lets work on a project. An invite is a row with an email and
+ * no user. Accepting it sets `userId`, which is all access is checked by, so an
+ * email nobody has proven they own opens nothing. Its own table, so an owner's
+ * projects keep working on a database that has not run this migration yet.
+ */
+export const projectMembers = pgTable(
+  "project_members",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    /** Lowercase. */
+    email: text("email").notNull(),
+    /** Text, so a role can be added without a migration. Only "editor" today. */
+    role: text("role").default("editor").notNull(),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    projectEmailUnique: uniqueIndex("project_members_project_email_idx").on(table.projectId, table.email),
+    // One person can hold invites to two of their addresses and accept one.
+    projectUserUnique: uniqueIndex("project_members_project_user_idx").on(table.projectId, table.userId),
+    userIdx: index("project_members_user_id_idx").on(table.userId),
+  }),
+);
+
 export const projectPages = pgTable(
   "project_pages",
   {
@@ -162,6 +191,20 @@ export const projectTabs = pgTable(
     projectIdx: index("project_tabs_project_id_idx").on(table.projectId),
   }),
 );
+
+/**
+ * Who added a page, so an editor can delete the ones they made. A page without a
+ * row is the owner's to delete. Its own table so page queries keep working on a
+ * database that has not run this migration yet.
+ */
+export const projectPageCreators = pgTable("project_page_creators", {
+  pageId: uuid("page_id")
+    .primaryKey()
+    .references(() => projectPages.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+});
 
 /** Which tab a page is on. A page without a row is on the project's first tab. */
 export const projectPageTabs = pgTable(
@@ -341,6 +384,30 @@ export const projectAgentState = pgTable("project_agent_state", {
   canvasArrangement: jsonb("canvas_arrangement").$type<ArrangementRows>(),
   canvasArrangedAt: timestamp("canvas_arranged_at", { withTimezone: true }),
 });
+
+/**
+ * The page and element each person last picked in a project, for their own
+ * agent's `get_selection`. Replaces the `selected_*` columns above, which hold
+ * one pick per project and stay until the code that wrote them is gone.
+ */
+export const projectSelections = pgTable(
+  "project_selections",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    pageId: uuid("page_id"),
+    nodeId: text("node_id"),
+    selectedAt: timestamp("selected_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.projectId, table.userId] }),
+    userIdx: index("project_selections_user_id_idx").on(table.userId),
+  }),
+);
 
 /**
  * What the product is and the style rules every agent follows, from the

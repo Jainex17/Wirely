@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { MAX_COMPONENT_CHARS } from "@/lib/components";
 import { deleteProjectComponent } from "@/lib/db/queries/components";
+import { getOwnedProject } from "@/lib/db/queries/access";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
 import { logger } from "@/lib/logger";
@@ -59,7 +60,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 }
 
-/** Deletes the component. Its copies keep their markup and stop following it. */
+/** Deletes the component, for the project's owner. Its copies keep their markup and stop following it. */
 export async function DELETE(_request: Request, context: RouteContext) {
   try {
     const sessionUser = await getRequestSessionUser();
@@ -67,7 +68,7 @@ export async function DELETE(_request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Unauthenticated" }, { status: 401 });
     }
     const { projectId, componentId } = await context.params;
-    if (!isUuid(projectId) || !isUuid(componentId) || !(await getProjectForUser(projectId, sessionUser.id))) {
+    if (!isUuid(projectId) || !isUuid(componentId) || !(await getOwnedProject(projectId, sessionUser.id))) {
       return NextResponse.json({ error: "Component not found." }, { status: 404 });
     }
     if (!(await deleteProjectComponent(projectId, componentId))) {

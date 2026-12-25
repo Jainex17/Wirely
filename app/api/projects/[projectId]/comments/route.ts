@@ -15,7 +15,7 @@ interface RouteContext {
   params: Promise<{ projectId: string }>;
 }
 
-/** Review comments on the owner's project, for the pins on the canvas. */
+/** Comments on a project the user can edit, for the pins on the canvas. */
 export async function GET(_request: Request, context: RouteContext) {
   try {
     const sessionUser = await getRequestSessionUser();
@@ -35,13 +35,15 @@ export async function GET(_request: Request, context: RouteContext) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
 
+    // Sending goes to the owner's agent, so only the owner sees how it went.
+    const isOwner = project.role === "owner";
     return NextResponse.json(
       {
         comments: comments.map((comment) => ({
           ...comment,
-          agent: agent.statusByComment.get(comment.id) ?? null,
+          agent: isOwner ? (agent.statusByComment.get(comment.id) ?? null) : null,
         })),
-        isAgentListening: agent.isListening,
+        isAgentListening: isOwner && agent.isListening,
       },
       { headers: { "Cache-Control": "no-store" } },
     );
@@ -54,9 +56,9 @@ export async function GET(_request: Request, context: RouteContext) {
 }
 
 /**
- * The owner pins a comment from the editor, on a picked element or a whole
+ * The owner or an editor pins a comment from the editor, on a picked element or a whole
  * page, without a review link. An MCP agent reads it with list_comments, or
- * gets it from wait_for_feedback when the body has `sendToAgent`.
+ * gets it from wait_for_feedback when the owner's body has `sendToAgent`.
  */
 export async function POST(request: Request, context: RouteContext) {
   try {
@@ -84,7 +86,7 @@ export async function POST(request: Request, context: RouteContext) {
     if (!comment) {
       return NextResponse.json({ error: "Frame not found." }, { status: 404 });
     }
-    if (parsedBody.data.sendToAgent !== true) return NextResponse.json({ comment }, { status: 201 });
+    if (parsedBody.data.sendToAgent !== true || project.role !== "owner") return NextResponse.json({ comment }, { status: 201 });
     // The comment is saved by now. Failing the request would have the user
     // post it twice, so the answer says it was not sent instead.
     const isSent = await sendCommentToAgent(project.id, comment.id).catch((error: unknown) => {

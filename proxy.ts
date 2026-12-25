@@ -6,8 +6,9 @@ const isProtectedRoute = createRouteMatcher([
   "/projects(.*)",
   "/wire(.*)",
   "/setting(.*)",
-  // Review links are for signed-in users only.
+  // Review links and invites are for signed-in users only.
   "/share(.*)",
+  "/invite(.*)",
   // The OAuth consent screen is for the signed-in account being connected.
   "/mcp(.*)",
 ]);

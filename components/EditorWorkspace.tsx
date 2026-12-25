@@ -15,6 +15,7 @@ import {
 } from "@/lib/canvasScene";
 import { htmlHistory } from "@/lib/htmlHistory";
 import { logger } from "@/lib/logger";
+import { NOT_YOUR_FRAME } from "@/lib/projectMembers";
 import { isPageDeviceType, type ProjectTab } from "@/lib/types";
 import { type ReportedNode, requestTextEdit } from "@/lib/nodePicker";
 import { readCompareLink, readNodeLink, stampNodeIds } from "@/lib/pageNodes";
@@ -201,6 +202,7 @@ export default function EditorWorkspace({
       deletePage(pageId);
 
       if (!projectId) return;
+      let refusal: string | null = null;
 
       beginSaving();
       try {
@@ -208,13 +210,14 @@ export default function EditorWorkspace({
           method: "DELETE",
         });
 
+        if (response.status === 403) refusal = NOT_YOUR_FRAME;
         if (!response.ok) {
           throw new Error(`Delete failed with status ${response.status}`);
         }
         toast.success("Frame deleted.");
       } catch (error) {
         logger.error("pages_delete_failed", { pageId, projectId, error });
-        toast.error("Could not delete frame. Restoring latest server data.");
+        toast.error(refusal ?? "Could not delete frame. Restoring latest server data.");
 
         try {
           const reloadResponse = await fetch(`/api/projects/${projectId}`, {
@@ -323,7 +326,7 @@ export default function EditorWorkspace({
   /** Saves a pen tool edit, recorded so Cmd+Z can take it back. */
   const commitCanvasEdit = useCallback(
     (pageId: string, html: string) => {
-      if (projectId) commitPageEdit(projectId, pageId, () => html);
+      if (projectId) commitPageEdit(projectId, pageId, () => html, { canRepeat: false });
     },
     [projectId],
   );
@@ -340,7 +343,7 @@ export default function EditorWorkspace({
         commitPagesEdit(
           projectId,
           Object.fromEntries(result.map(({ pageId, html }) => [pageId, () => html])),
-          { record: false },
+          { record: false, canRepeat: false },
         );
       }
     },

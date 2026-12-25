@@ -1,5 +1,5 @@
 import { stripWirelyArtifacts } from "@/lib/agentPrompt";
-import { getProjectPageById } from "@/lib/db/queries/projects";
+import { getProjectForUser, getProjectPageById } from "@/lib/db/queries/projects";
 import { logger } from "@/lib/logger";
 import { verifyPageShare } from "@/lib/pageShare";
 
@@ -22,13 +22,14 @@ const TEXT_HEADERS = {
 
 /**
  * The public end of a page share link. No session: the signature and expiry in
- * the query string are the access check. Always serves the page's current HTML.
+ * the query string prove who made the link, and that person must still have access. Always serves the page's current HTML.
  */
 export async function GET(request: Request, context: RouteContext) {
   try {
     const { pageId } = await context.params;
     const query = new URL(request.url).searchParams;
-    if (!verifyPageShare({ pageId, exp: query.get("exp"), sig: query.get("sig") })) {
+    const by = query.get("by");
+    if (!verifyPageShare({ pageId, by, exp: query.get("exp"), sig: query.get("sig") })) {
       return new Response("This link is invalid or has expired.", {
         status: 403,
         headers: TEXT_HEADERS,
@@ -36,7 +37,8 @@ export async function GET(request: Request, context: RouteContext) {
     }
 
     const page = await getProjectPageById(pageId);
-    if (!page?.htmlContent.trim()) {
+    // Someone taken off the project takes their links with them.
+    if (!page?.htmlContent.trim() || (by !== null && !(await getProjectForUser(page.projectId, by)))) {
       return new Response("This page no longer exists.", { status: 404, headers: TEXT_HEADERS });
     }
 

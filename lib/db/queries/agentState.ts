@@ -1,13 +1,15 @@
-import { and, desc, eq, gt, isNotNull, or } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, or } from "drizzle-orm";
 import type { ArrangementRows, CanvasArrangement } from "@/lib/canvasArrangement";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { sharedProjectIds } from "@/lib/db/queries/access";
 import { lockProjectTabs } from "@/lib/db/queries/tabs";
 import {
   projectAgentState,
   projectMemory,
   projectPageAgentBaselines,
   projects,
+  projectSelections,
 } from "@/lib/db/schema";
 import type { DesignTokens } from "@/lib/designTokens";
 import { logger } from "@/lib/logger";
@@ -150,41 +152,44 @@ export const getCanvasArrangement = async (
  */
 export const saveCanvasSelection = async (
   projectId: string,
+  userId: string,
   pageId: string | null,
   nodeId: string | null,
 ) => {
-  const selection = { selectedPageId: pageId, selectedNodeId: nodeId, selectedAt: new Date() };
+  const selection = { pageId, nodeId, selectedAt: new Date() };
   await getDb()
-    .insert(projectAgentState)
-    .values({ projectId, ...selection })
-    .onConflictDoUpdate({ target: projectAgentState.projectId, set: selection });
+    .insert(projectSelections)
+    .values({ projectId, userId, ...selection })
+    .onConflictDoUpdate({ target: [projectSelections.projectId, projectSelections.userId], set: selection });
 };
 
 /**
- * The user's most recent pick, in one project or across all of theirs. The
- * join on `projects` is the ownership check.
+ * The user's most recent pick, in one project or across all they can edit.
+ * The projects shared with them are read each time, so someone taken off one
+ * no longer sees it here.
  */
 export const getCanvasSelection = async (userId: string, projectId?: string) => {
   const [row] = await getDb()
     .select({
       projectId: projects.id,
       projectTitle: projects.title,
-      pageId: projectAgentState.selectedPageId,
-      nodeId: projectAgentState.selectedNodeId,
-      selectedAt: projectAgentState.selectedAt,
+      pageId: projectSelections.pageId,
+      nodeId: projectSelections.nodeId,
+      selectedAt: projectSelections.selectedAt,
     })
-    .from(projectAgentState)
-    .innerJoin(projects, eq(projects.id, projectAgentState.projectId))
+    .from(projectSelections)
+    .innerJoin(projects, eq(projects.id, projectSelections.projectId))
     .where(
       and(
-        eq(projects.userId, userId),
+        eq(projectSelections.userId, userId),
+        or(eq(projects.userId, userId), inArray(projects.id, sharedProjectIds(userId))),
         eq(projects.status, "active"),
         // A design project's selection has node ids and no page.
-        or(isNotNull(projectAgentState.selectedPageId), isNotNull(projectAgentState.selectedNodeId)),
+        or(isNotNull(projectSelections.pageId), isNotNull(projectSelections.nodeId)),
         projectId ? eq(projects.id, projectId) : undefined,
       ),
     )
-    .orderBy(desc(projectAgentState.selectedAt))
+    .orderBy(desc(projectSelections.selectedAt))
     .limit(1);
   return row ?? null;
 };

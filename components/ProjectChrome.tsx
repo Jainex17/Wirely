@@ -22,7 +22,13 @@ export const ProjectChromeContext = createContext<{
   projectId: string;
   projectTitle: string;
   setProjectTitle: (title: string) => void;
+  /** False for someone the owner invited, who cannot share, rename, or delete the project. */
+  isOwner: boolean;
+  currentUserId: string;
 } | null>(null);
+
+/** Whether the person in the editor owns the project. */
+export const useIsProjectOwner = () => use(ProjectChromeContext)?.isOwner ?? false;
 
 function useProjectChrome() {
   const chrome = use(ProjectChromeContext);
@@ -47,7 +53,7 @@ function BackLink() {
  * user says to an agent, which finds the project by it with list_projects.
  */
 function ProjectTitle({ className }: { className: string }) {
-  const { projectId, projectTitle, setProjectTitle } = useProjectChrome();
+  const { projectId, projectTitle, setProjectTitle, isOwner } = useProjectChrome();
   const [draft, setDraft] = useState<string | null>(null);
   // Escape closes the field, and a browser that fires blur on the removed
   // field must not save the name the user just cancelled.
@@ -102,8 +108,9 @@ function ProjectTitle({ className }: { className: string }) {
 
   return (
     <h1
-      title="Double-click to rename"
+      title={isOwner ? "Double-click to rename" : undefined}
       onDoubleClick={() => {
+        if (!isOwner) return;
         isCancellingRef.current = false;
         setDraft(projectTitle);
       }}
@@ -138,7 +145,7 @@ export function FloatingProjectHeader({ end }: { end: ReactNode }) {
 
 /** New, Import, Play, and Share. Share is the one filled button, as in Figma. */
 export function ProjectActions() {
-  const { projectId } = useProjectChrome();
+  const { projectId, isOwner } = useProjectChrome();
   return (
     <div className="flex items-center gap-1">
       <NewFrameMenu projectId={projectId} />
@@ -152,7 +159,13 @@ export function ProjectActions() {
       >
         <Play className="h-4 w-4" />
       </Link>
-      <ShareProjectButton projectId={projectId} />
+      {isOwner ? (
+        <ShareProjectButton projectId={projectId} />
+      ) : (
+        <span className="px-2 text-xs text-muted-foreground" data-tip="The owner shared this project with you">
+          Shared
+        </span>
+      )}
     </div>
   );
 }

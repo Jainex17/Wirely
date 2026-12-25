@@ -22,7 +22,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ChevronDown, Loader2, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, Loader2, LogOut, MoreHorizontal, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import AppHeader from "@/components/AppHeader";
 import ProjectThumbnail from "@/components/ProjectThumbnail";
@@ -68,6 +68,8 @@ export interface HomeClientInitialData {
     id: string;
     title: string;
     status: "active" | "archived" | "draft";
+    /** False for a project someone else shared with the user. */
+    isOwner: boolean;
     createdAt: string | Date;
     updatedAt: string | Date;
   }>;
@@ -390,6 +392,17 @@ export default function HomeClient({ initialData }: HomeClientProps) {
     }
   };
 
+  const leaveProject = async (project: { id: string; title: string }) => {
+    if (!window.confirm(`Leave "${project.title}"? You need a new invite to come back.`)) return;
+    const response = await fetch(`/api/projects/${project.id}/membership`, { method: "DELETE" }).catch(() => null);
+    if (!response?.ok) {
+      toast.error("Could not leave the project. Try again.");
+      return;
+    }
+    dispatch({ type: "removeProject", projectId: project.id });
+    toast.success("You left the project.");
+  };
+
   const composerDisabled =
     state.isSubmitting || hasNoEnabledModels || hasNoRunnableModels;
   // The composer spends a provider key. Without one, the agent is the only way
@@ -617,7 +630,7 @@ export default function HomeClient({ initialData }: HomeClientProps) {
                       {project.title}
                     </p>
                     <p className="mt-0.5 text-xs text-muted-foreground">
-                      Edited {timeAgo(project.updatedAt)}
+                      {project.isOwner ? "" : "Shared with you · "}Edited {timeAgo(project.updatedAt)}
                     </p>
                   </div>
                 </Link>
@@ -632,24 +645,36 @@ export default function HomeClient({ initialData }: HomeClientProps) {
                     </button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem
-                      onClick={() => setProjectToRename({ id: project.id, title: project.title })}
-                    >
-                      <Pencil size={16} />
-                      Rename
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={(event) =>
-                        handleDeleteProject(
-                          project.id,
-                          event as unknown as MouseEvent<HTMLElement>,
-                        )
-                      }
-                      className="text-destructive focus:bg-destructive/10 focus:text-destructive"
-                    >
-                      <Trash2 size={16} />
-                      Delete project
-                    </DropdownMenuItem>
+                    {project.isOwner ? (
+                      <>
+                        <DropdownMenuItem
+                          onClick={() => setProjectToRename({ id: project.id, title: project.title })}
+                        >
+                          <Pencil size={16} />
+                          Rename
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(event) =>
+                            handleDeleteProject(
+                              project.id,
+                              event as unknown as MouseEvent<HTMLElement>,
+                            )
+                          }
+                          className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                        >
+                          <Trash2 size={16} />
+                          Delete project
+                        </DropdownMenuItem>
+                      </>
+                    ) : (
+                      <DropdownMenuItem
+                        onClick={() => void leaveProject(project)}
+                        className="text-destructive focus:bg-destructive/10 focus:text-destructive"
+                      >
+                        <LogOut size={16} />
+                        Leave project
+                      </DropdownMenuItem>
+                    )}
                   </DropdownMenuContent>
                 </DropdownMenu>
               </li>

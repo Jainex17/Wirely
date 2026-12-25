@@ -2,6 +2,7 @@
 
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import { ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
+import { useIsProjectOwner } from "@/components/ProjectChrome";
 import { toast } from "@/components/ui/sonner";
 import { ASSET_DRAG_TYPE, type DraggedAsset } from "@/lib/assetDrag";
 import { assetPath } from "@/lib/assetPaths";
@@ -54,6 +55,7 @@ const formatSize = (bytes: number) =>
  * canvas.
  */
 export default function AssetsFolder({ projectId }: { projectId: string }) {
+  const isOwner = useIsProjectOwner();
   const [isOpen, setIsOpen] = useState(true);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "failed">("loading");
@@ -262,15 +264,17 @@ export default function AssetsFolder({ projectId }: { projectId: string }) {
                     {formatSize(asset.byteSize)}
                   </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void remove(asset)}
-                  aria-label={`Delete ${asset.name}`}
-                  data-tip="Delete"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                {isOwner ? (
+                  <button
+                    type="button"
+                    onClick={() => void remove(asset)}
+                    aria-label={`Delete ${asset.name}`}
+                    data-tip="Delete"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus:opacity-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                ) : null}
               </div>
             ))
           )}

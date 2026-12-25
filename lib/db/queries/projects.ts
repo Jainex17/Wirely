@@ -1,6 +1,7 @@
-import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, ne, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, ne, or, type SQL, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
+import { getProjectForUser, roleColumn, sharedProjectIds } from "@/lib/db/queries/access";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
 import { getComponentsStamp, getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
@@ -13,6 +14,7 @@ import {
   conversationMessages,
   conversations,
   projectComments,
+  projectPageCreators,
   projectPages,
   projects,
   type ConversationRole,
@@ -52,9 +54,11 @@ export const createProject = async (userId: string, title: string) => {
 
 // The home page renders recent projects as a flat list, so cap the query and
 // report the true active total alongside it; the UI shows "50+" when capped.
+export { getProjectForUser };
+
 export const PROJECT_HISTORY_LIMIT = 50;
 
-// `titleQuery` narrows the list to titles containing it, so the MCP agent can
+// The user's own projects and the ones shared with them. `titleQuery` narrows the list to titles containing it, so the MCP agent can
 // find a project that has fallen past the limit.
 export const listProjectsForUser = async (
   userId: string,
@@ -62,11 +66,12 @@ export const listProjectsForUser = async (
   titleQuery?: string,
 ) => {
   const db = getDb();
-  return db
+  const list = (isTheirs: SQL | undefined) => db
     .select({
       id: projects.id,
       title: projects.title,
       status: projects.status,
+      role: roleColumn(userId),
       createdAt: projects.createdAt,
       updatedAt: projects.updatedAt,
       totalActive: sql<number>`(count(*) over ())::int`,
@@ -74,7 +79,7 @@ export const listProjectsForUser = async (
     .from(projects)
     .where(
       and(
-        eq(projects.userId, userId),
+        isTheirs,
         eq(projects.status, "active"),
         titleQuery ? ilike(projects.title, `%${titleQuery.replace(/[\\%_]/g, "\\$&")}%`) : undefined,
       ),
@@ -85,12 +90,16 @@ export const listProjectsForUser = async (
       desc(projects.updatedAt),
     )
     .limit(limit);
+  const isOwned = eq(projects.userId, userId);
+  try {
+    return await list(or(isOwned, inArray(projects.id, sharedProjectIds(userId))));
+  } catch (error) {
+    if (isMissingRelationError(error)) return list(isOwned);
+    throw error;
+  }
 };
 
-/**
- * The first few pages of a project, for its home page thumbnail. One query
- * that checks ownership through the join, so a card costs one round trip.
- */
+/** The first few pages of a project, for its home page thumbnail. */
 export const listProjectPreviewPages = async ({
   projectId,
   userId,
@@ -100,30 +109,21 @@ export const listProjectPreviewPages = async ({
   userId: string;
   limit: number;
 }) => {
-  const db = getDb();
-  return db
-    .select({
-      id: projectPages.id,
-      title: projectPages.title,
-      deviceType: projectPages.deviceType,
-      htmlContent: projectPages.htmlContent,
-    })
-    .from(projectPages)
-    .innerJoin(projects, eq(projects.id, projectPages.projectId))
-    .where(and(eq(projectPages.projectId, projectId), eq(projects.userId, userId)))
-    .orderBy(asc(projectPages.sortOrder))
-    .limit(limit);
-};
-
-export const getProjectForUser = async (projectId: string, userId: string) => {
-  const db = getDb();
-  const [project] = await db
-    .select()
-    .from(projects)
-    .where(and(eq(projects.id, projectId), eq(projects.userId, userId)))
-    .limit(1);
-
-  return project ?? null;
+  const [project, pages] = await Promise.all([
+    getProjectForUser(projectId, userId),
+    getDb()
+      .select({
+        id: projectPages.id,
+        title: projectPages.title,
+        deviceType: projectPages.deviceType,
+        htmlContent: projectPages.htmlContent,
+      })
+      .from(projectPages)
+      .where(eq(projectPages.projectId, projectId))
+      .orderBy(asc(projectPages.sortOrder))
+      .limit(limit),
+  ]);
+  return project ? pages : [];
 };
 
 export const getProjectDetailForUser = async (projectId: string, userId: string) => {
@@ -411,8 +411,27 @@ export const createProjectPageForUser = async ({
       if (!isForeignKeyViolation(error)) throw error;
     });
   }
+  // Only an editor needs it, since the owner can delete anything.
+  if (project.role === "editor") {
+    await db.insert(projectPageCreators).values({ pageId: created.id, userId }).catch((error: unknown) => {
+      if (!isMissingRelationError(error)) throw error;
+    });
+  }
   await touchProjectUpdatedAt(projectId);
   return settlePage(created);
+};
+
+const isPageCreator = async (pageId: string, userId: string) => {
+  try {
+    const rows = await getDb()
+      .select({ pageId: projectPageCreators.pageId })
+      .from(projectPageCreators)
+      .where(and(eq(projectPageCreators.pageId, pageId), eq(projectPageCreators.userId, userId)));
+    return rows.length > 0;
+  } catch (error) {
+    if (isMissingRelationError(error)) return false;
+    throw error;
+  }
 };
 
 export const updateProjectPageForUser = async ({
@@ -538,6 +557,7 @@ export const updateProjectPagesHtmlForUser = async ({
   return Promise.all(updated.map(settlePage));
 };
 
+/** Deletes a page. Deleting has no undo, so an editor can only delete the ones they made. */
 export const deleteProjectPageForUser = async ({
   projectId,
   pageId,
@@ -553,7 +573,7 @@ export const deleteProjectPageForUser = async ({
   const db = getDb();
   const project = await getProjectForUser(projectId, userId);
   if (!project) {
-    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0, isForbidden: false };
   }
 
   const [page] = await db
@@ -563,7 +583,11 @@ export const deleteProjectPageForUser = async ({
     .limit(1);
 
   if (!page) {
-    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0, isForbidden: false };
+  }
+
+  if (project.role === "editor" && !(await isPageCreator(pageId, userId))) {
+    return { deleted: null, notFound: false, isLastPage: false, openReviewerComments: 0, isForbidden: true };
   }
 
   const [countRow] = await db
@@ -572,7 +596,7 @@ export const deleteProjectPageForUser = async ({
     .where(eq(projectPages.projectId, projectId));
 
   if ((countRow?.count ?? 0) <= 1) {
-    return { deleted: null, notFound: false, isLastPage: true, openReviewerComments: 0 };
+    return { deleted: null, notFound: false, isLastPage: true, openReviewerComments: 0, isForbidden: false };
   }
 
   const deletePage = async (tx: Pick<typeof db, "delete">) => {
@@ -604,15 +628,15 @@ export const deleteProjectPageForUser = async ({
       })
     : await deletePage(db);
   if (openReviewerComments > 0) {
-    return { deleted: null, notFound: false, isLastPage: false, openReviewerComments };
+    return { deleted: null, notFound: false, isLastPage: false, openReviewerComments, isForbidden: false };
   }
 
   if (!deleted) {
-    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0, isForbidden: false };
   }
 
   await touchProjectUpdatedAt(projectId);
-  return { deleted, notFound: false, isLastPage: false, openReviewerComments: 0 };
+  return { deleted, notFound: false, isLastPage: false, openReviewerComments: 0, isForbidden: false };
 };
 
 export const updateProjectForUser = async ({

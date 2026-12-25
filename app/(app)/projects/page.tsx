@@ -59,6 +59,7 @@ export default async function ProjectsPage({
           id: project.id,
           title: project.title,
           status: project.status,
+          isOwner: project.role === "owner",
           createdAt: project.createdAt,
           updatedAt: project.updatedAt,
         })),
