@@ -33,10 +33,13 @@ const loadCommentsPanel = () => import("@/components/CommentsPanel");
 const loadActivityPanel = () => import("@/components/ActivityPanel");
 const loadMemoryPanel = () => import("@/components/MemoryPanel");
 const loadNodeInspector = () => import("@/components/NodeInspector");
-const CommentsPanel = dynamic(loadCommentsPanel);
-const ActivityPanel = dynamic(loadActivityPanel);
-const MemoryPanel = dynamic(loadMemoryPanel);
-const NodeInspector = dynamic(loadNodeInspector);
+// `loading` gives each its own Suspense boundary. Without one, the first open
+// suspends the whole editor, and the layout effects that load the project run
+// again when it comes back, which puts every page back to how it was on open.
+const CommentsPanel = dynamic(loadCommentsPanel, { loading: () => null });
+const ActivityPanel = dynamic(loadActivityPanel, { loading: () => null });
+const MemoryPanel = dynamic(loadMemoryPanel, { loading: () => null });
+const NodeInspector = dynamic(loadNodeInspector, { loading: () => null });
 
 interface WireEditorProps {
   wireId: string;
