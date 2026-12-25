@@ -110,6 +110,7 @@ const MAX_PNG_BYTES = 2_500_000;
 
 export interface RenderedPng {
   base64: string;
+  mimeType: "image/png" | "image/jpeg";
   /** False when the page was too tall and only the viewport was captured. */
   fullPage: boolean;
   /** Raw layout measurements, present only when lint was requested. */
@@ -307,12 +308,18 @@ const renderOnce = (
   withLoadedPage(html, deviceType, scale, async (page) => {
     let png = await page.screenshot({ type: "png", fullPage: true });
     let fullPage = true;
-    if (png.byteLength > MAX_PNG_BYTES * scale * scale) {
+    let mimeType: RenderedPng["mimeType"] = "image/png";
+    if (png.byteLength > MAX_PNG_BYTES * scale * scale && deviceType === "graphic") {
+      // A graphic is never taller than its frame, so cropping saves nothing. A
+      // photo makes it this large, and a photo is what JPEG is for.
+      png = await page.screenshot({ type: "jpeg", quality: 85 });
+      mimeType = "image/jpeg";
+    } else if (png.byteLength > MAX_PNG_BYTES * scale * scale) {
       png = await page.screenshot({ type: "png", fullPage: false });
       fullPage = false;
     }
     const lintData = lint ? await page.evaluate(collectVisualLintData) : undefined;
-    return { base64: Buffer.from(png).toString("base64"), fullPage, lint: lintData };
+    return { base64: Buffer.from(png).toString("base64"), mimeType, fullPage, lint: lintData };
   });
 
 /** Screenshots the page HTML at its device's frame size. */
@@ -323,6 +330,12 @@ export const renderPagePng = (
   /** Device pixel ratio, for a sharper export. The byte cap grows with it. */
   scale = 1,
 ): Promise<RenderedPng> => withBrowserRetry(() => renderOnce(html, deviceType, lint, scale));
+
+/** Screenshots a graphic as a JPEG, for a photo too large to export as a PNG. */
+export const renderPageJpeg = (html: string, deviceType: string): Promise<Uint8Array> =>
+  withBrowserRetry(() =>
+    withLoadedPage(html, deviceType, 1, (page) => page.screenshot({ type: "jpeg", quality: 92 })),
+  );
 
 /** A build check compares at most this much of a page's height, in CSS px. */
 export const MAX_CHECK_HEIGHT_PX = 8_000;

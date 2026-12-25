@@ -39,7 +39,7 @@ import {
   transferNode,
   wrapNode,
 } from "@/lib/pageTree";
-import { PAGE_HTML_MAX_CHARS } from "@/lib/types";
+import { PAGE_HTML_MAX_CHARS, type PageDeviceType } from "@/lib/types";
 import { readArtboardSize } from "@/lib/vectorArtboard";
 import { getCanvasFrame } from "@/store/canvasDrop";
 import { useEditorStore } from "@/store/useEditorStore";
@@ -388,27 +388,21 @@ export const insertAsset = (
 };
 
 /**
- * Makes a dropped project image its own page: a vector page the size of the
- * image, centred on the drop point, the same kind of page an agent's add_page
- * makes for artwork that is not a screen. The pages API creates a page empty,
- * so a failed save of its image deletes it again.
+ * Creates a page with its content on the open tab and shows it. One request,
+ * so a failure leaves nothing behind to roll back. Null when it failed.
  */
-export const createAssetPage = async (projectId: string, asset: DraggedAsset, center: { x: number; y: number }) => {
-  const { beginSaving, endSaving } = useEditorStore.getState();
+export const createFrame = async (
+  projectId: string,
+  frame: { title: string; deviceType: PageDeviceType; htmlContent: string },
+) => {
+  const { activeTabId, beginSaving, endSaving } = useEditorStore.getState();
   beginSaving();
-  // The page is created with its image in one request, so a failure leaves
-  // nothing behind to roll back.
   let page: { id: string; htmlContent: string };
   try {
     const response = await fetch(`/api/projects/${projectId}/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: asset.name,
-        deviceType: "vector",
-        htmlContent: assetArtboardHtml(asset),
-        tabId: useEditorStore.getState().activeTabId,
-      }),
+      body: JSON.stringify({ ...frame, tabId: activeTabId }),
     });
     const payload = (await response.json().catch(() => null)) as {
       page?: { id: string; htmlContent: string };
@@ -416,18 +410,37 @@ export const createAssetPage = async (projectId: string, asset: DraggedAsset, ce
     if (!response.ok || !payload?.page) throw new Error(`Page creation failed with status ${response.status}`);
     page = payload.page;
   } catch (error) {
-    logger.error("asset_page_create_failed", { projectId, error });
-    toast.error("Could not add the image. Try again.");
-    return;
+    logger.error("frame_create_failed", { projectId, error });
+    toast.error("Could not add the frame. Try again.");
+    return null;
   } finally {
     endSaving();
   }
+  const state = useEditorStore.getState();
+  // The page poll may have brought it in already.
+  if (!state.pages.some((existing) => existing.id === page.id)) {
+    state.createPage(frame.title, undefined, page.id, frame.deviceType);
+    state.setPageHtml(page.id, page.htmlContent);
+  }
+  return page;
+};
+
+/**
+ * Makes a dropped project image its own page: a vector page the size of the
+ * image, centred on the drop point, the same kind of page an agent's add_page
+ * makes for artwork that is not a screen.
+ */
+export const createAssetPage = async (projectId: string, asset: DraggedAsset, center: { x: number; y: number }) => {
+  const page = await createFrame(projectId, {
+    title: asset.name,
+    deviceType: "vector",
+    htmlContent: assetArtboardHtml(asset),
+  });
+  if (!page) return;
   const { width, height } = readArtboardSize(page.htmlContent);
   const state = useEditorStore.getState();
-  state.createPage(asset.name, undefined, page.id, "vector");
   state.setPagePosition(page.id, { x: center.x - width / 2, y: center.y - height / 2 });
   state.setFocusedPage(page.id);
-  state.setPageHtml(page.id, page.htmlContent);
 };
 
 const rootTag = (html: string) => /^<([a-zA-Z][a-zA-Z0-9-]*)/.exec(html)?.[1].toLowerCase() ?? "div";

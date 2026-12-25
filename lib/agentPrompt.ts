@@ -54,7 +54,9 @@ export const buildAgentPrompt = ({
         "- Ask before adding any dependency.",
         "",
         `Screen: ${title}`,
-        `Device: ${deviceType}, designed at ${PAGE_DEVICE_WIDTHS[deviceType]}px wide`,
+        deviceType === "graphic"
+          ? "Size: fixed. The reference sets it on html and body in its first <style>"
+          : `Device: ${deviceType}, designed at ${PAGE_DEVICE_WIDTHS[deviceType]}px wide`,
         `Reference HTML: ${shareUrl}`,
         `The link is read-only and expires on ${new Date(expiresAt).toISOString().slice(0, 10)}.`,
       ].join("\n");

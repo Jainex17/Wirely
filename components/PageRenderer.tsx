@@ -11,6 +11,7 @@ import {
   Download,
   Eye,
   FileCode2,
+  Grid2x2,
   FileIcon,
   FileText,
   History,
@@ -66,6 +67,8 @@ import {
   reportInertNode,
 } from "@/lib/inertPicker";
 import InertFrame from "./InertFrame";
+import { pixelScale, readPixelGrid } from "@/lib/pixelArt";
+import { pixelGridToPng } from "@/lib/pixelImage";
 import { exportArtboardSvg } from "@/lib/vectorArtboard";
 import GeneratingPreviewPlaceholder from "./GeneratingPreviewPlaceholder";
 import { Button } from "@/components/ui/button";
@@ -101,6 +104,7 @@ import { MAX_COMMENT_CHARS, type ProjectComment } from "@/lib/projectComments";
 
 // Each opens on a user action, so the editor starts without them.
 const VectorEditLayer = dynamic(() => import("./VectorEditLayer"), { ssr: false });
+const PixelEditLayer = dynamic(() => import("./PixelEditLayer"), { ssr: false });
 const PageHistoryDialog = dynamic(() => import("./PageHistoryDialog"), { ssr: false });
 
 /** How long the agent cursor stays after the last change it points at. */
@@ -542,11 +546,18 @@ export default React.memo(function PageRenderer({
     setNextPageTitle(page.title);
   }, [page.title]);
 
-  const pageHeight = hasHtml ? contentHeight : Math.max(currentDevice.height, frameHeight);
+  // A graphic is cut off at its size, though its content may measure taller.
+  const isGraphic = page.deviceType === "graphic";
+  const pageHeight = isGraphic
+    ? currentDevice.height
+    : hasHtml
+      ? contentHeight
+      : Math.max(currentDevice.height, frameHeight);
+  const pixelGrid = React.useMemo(() => readPixelGrid(page.iframeHtml ?? ""), [page.iframeHtml]);
 
   React.useEffect(() => {
-    onMeasuredHeightChange?.(page.id, Math.max(currentDevice.height, contentHeight));
-  }, [currentDevice.height, contentHeight, onMeasuredHeightChange, page.id]);
+    onMeasuredHeightChange?.(page.id, isGraphic ? currentDevice.height : Math.max(currentDevice.height, contentHeight));
+  }, [currentDevice.height, contentHeight, isGraphic, onMeasuredHeightChange, page.id]);
 
   // The live frame reports its own height, and the hidden inert one must not
   // fight it.
@@ -708,9 +719,17 @@ export default React.memo(function PageRenderer({
     }
   }, [page.deviceType, page.id, page.title, projectId]);
 
-  /** A server render of the saved page: a PNG at 1x by default, `scale=2`, or `format=pdf`. */
+  /**
+   * A server render of the saved page: a PNG at 1x by default, `scale=2`,
+   * `format=jpg`, or `format=pdf`. A sprite's PNG is drawn here, which keeps
+   * its background transparent.
+   */
   const fetchPageRender = React.useCallback(
     async (query = "") => {
+      const params = new URLSearchParams(query);
+      if (pixelGrid && !params.has("format")) {
+        return pixelGridToPng(pixelGrid, pixelScale(pixelGrid) * Number(params.get("scale") ?? 1));
+      }
       const response = await fetch(
         `/api/projects/${projectId}/pages/${page.id}/png${query ? `?${query}` : ""}`,
         { cache: "no-store" },
@@ -721,7 +740,7 @@ export default React.memo(function PageRenderer({
       }
       return response.blob();
     },
-    [page.id, projectId],
+    [page.id, pixelGrid, projectId],
   );
 
   const [isCopyingImage, setIsCopyingImage] = React.useState(false);
@@ -749,13 +768,15 @@ export default React.memo(function PageRenderer({
   }, [fetchPageRender, isCopyingImage, projectId, slugifiedTitle]);
 
   const downloadRender = React.useCallback(
-    async (kind: "2x" | "3x" | "pdf") => {
-      const isPdf = kind === "pdf";
-      const pending = toast.loading(isPdf ? "Rendering a PDF…" : `Rendering a ${kind} PNG…`);
+    async (kind: "1x" | "2x" | "3x" | "jpg" | "pdf") => {
+      const isScale = kind === "1x" || kind === "2x" || kind === "3x";
+      const format = isScale ? "PNG" : kind.toUpperCase();
+      const pending = toast.loading(`Rendering a ${format}…`);
       try {
-        const blob = await fetchPageRender(isPdf ? "format=pdf" : `scale=${kind[0]}`);
-        downloadBlob(blob, isPdf ? `${slugifiedTitle}.pdf` : `${slugifiedTitle}@${kind}.png`);
-        toast.success(isPdf ? "PDF downloaded." : "PNG downloaded.", { id: pending });
+        const blob = await fetchPageRender(isScale ? `scale=${kind[0]}` : `format=${kind}`);
+        const suffix = kind === "2x" || kind === "3x" ? `@${kind}` : "";
+        downloadBlob(blob, `${slugifiedTitle}${suffix}.${format.toLowerCase()}`);
+        toast.success(`${format} downloaded.`, { id: pending });
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Could not render the frame.", {
           id: pending,
@@ -1087,6 +1108,43 @@ export default React.memo(function PageRenderer({
           downloadBlob(new Blob([html], { type: "text/html" }), `${slugifiedTitle}.html`);
         },
       },
+      ...(pixelGrid
+        ? [
+            {
+              label: "Edit pixels",
+              icon: Grid2x2,
+              onClick: () => {
+                onFocusPage?.(page.id);
+                useEditorStore.getState().setActiveTool("pen");
+              },
+            },
+            {
+              // The sprite at its own size, one image pixel per pixel, as a game loads it.
+              label: `Download PNG ${pixelGrid.width} × ${pixelGrid.height}`,
+              icon: ImageIcon,
+              onClick: () => {
+                pixelGridToPng(pixelGrid, 1).then(
+                  (blob) => downloadBlob(blob, `${slugifiedTitle}-${pixelGrid.width}x${pixelGrid.height}.png`),
+                  () => toast.error("Could not draw the image."),
+                );
+              },
+            },
+          ]
+        : []),
+      ...(projectId && isGraphic
+        ? [
+            {
+              label: `Download PNG ${currentDevice.width} × ${currentDevice.height}`,
+              icon: ImageIcon,
+              onClick: () => void downloadRender("1x"),
+            },
+            {
+              label: "Download JPG",
+              icon: ImageIcon,
+              onClick: () => void downloadRender("jpg"),
+            },
+          ]
+        : []),
       ...(projectId
         ? [
             {
@@ -1153,7 +1211,10 @@ export default React.memo(function PageRenderer({
     ],
     [
       copyToClipboard,
+      currentDevice.height,
+      currentDevice.width,
       downloadRender,
+      isGraphic,
       isOnlyPage,
       onEditPage,
       onFocusPage,
@@ -1163,6 +1224,7 @@ export default React.memo(function PageRenderer({
       page.iframeHtml,
       page.tabId,
       page.title,
+      pixelGrid,
       tabs,
       projectId,
       slugifiedTitle,
@@ -1917,7 +1979,19 @@ export default React.memo(function PageRenderer({
                 onDoubleClick={() => startTextEdit(selectedBox.nodeId)}
               />
             ) : null}
-            {hasHtml && (isLive || inertFrame) && (isPenMode || (page.deviceType === "vector" && isElementMode)) ? (
+            {isPenMode && pixelGrid && projectId ? (
+              <PixelEditLayer
+                pageId={page.id}
+                grid={pixelGrid}
+                width={currentDevice.width}
+                height={currentDevice.height}
+                onCommit={(edit) =>
+                  commitPageEdit(projectId, page.id, edit, {
+                    invalidMessage: "This frame is no longer pixel art, so the stroke was not saved.",
+                  })
+                }
+              />
+            ) : hasHtml && (isLive || inertFrame) && (isPenMode || (page.deviceType === "vector" && isElementMode)) ? (
               <VectorEditLayer
                 html={page.iframeHtml ?? ""}
                 width={currentDevice.width}

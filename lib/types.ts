@@ -29,11 +29,20 @@ export interface PageTitle extends PageIdentity {
 /** The most page HTML Wirely stores from one agent write or capture. */
 export const PAGE_HTML_MAX_CHARS = 500_000;
 
-/** Vector pages are one SVG artboard sized by the SVG itself. See lib/vectorArtboard.ts. */
-export type PageDeviceType = "desktop" | "mobile" | "vector";
+/**
+ * Vector pages are one SVG artboard sized by the SVG itself, see
+ * lib/vectorArtboard.ts. Graphic pages are HTML at a size of their own, see
+ * lib/graphicFrame.ts.
+ */
+export const PAGE_DEVICE_TYPES = ["desktop", "mobile", "vector", "graphic"] as const;
+export type PageDeviceType = (typeof PAGE_DEVICE_TYPES)[number];
 
 export const isPageDeviceType = (value: unknown): value is PageDeviceType =>
-  value === "desktop" || value === "mobile" || value === "vector";
+  PAGE_DEVICE_TYPES.some((deviceType) => deviceType === value);
+
+/** A screen of an app or site, as opposed to artwork with a size of its own. */
+export const isScreenDevice = (value: unknown): value is "desktop" | "mobile" =>
+  value === "desktop" || value === "mobile";
 
 export interface PageRecord extends PageTitle {
   iframeUrl?: string;

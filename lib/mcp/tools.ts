@@ -66,6 +66,14 @@ import {
 } from "@/lib/db/queries/reviews";
 import { createProjectTabForUser, getProjectTabState } from "@/lib/db/queries/tabs";
 import { TAB_NAME_MAX_CHARS } from "@/lib/projectTabs";
+import {
+  clearGraphicSize,
+  findGraphicSize,
+  type GraphicSize,
+  MAX_GRAPHIC_SIDE,
+  MIN_GRAPHIC_SIDE,
+  setGraphicSize,
+} from "@/lib/graphicFrame";
 import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
 import { logger } from "@/lib/logger";
 import { arrangementRowsSchema } from "@/lib/mcp/arrangementSchema";
@@ -78,6 +86,16 @@ import { buildCaptureCommand, createCapturePath } from "@/lib/mcp/capture";
 import { importUrlAsPage } from "@/lib/mcp/importUrlPage";
 import { renderPagePng, ScreenshotUnavailableError } from "@/lib/mcp/screenshot";
 import { parseDesignTokens } from "@/lib/designTokens";
+import {
+  createPixelGrid,
+  drawPixelRows,
+  MAX_GRID_SIDE,
+  MIN_GRID_SIDE,
+  pixelGridToHtml,
+  pixelGridToRows,
+  readPixelGrid,
+  writePixelGrid,
+} from "@/lib/pixelArt";
 import { formatMemoryForAgent } from "@/lib/projectMemory";
 import { buildNodeLink, diffPageNodes, getNodeHtml } from "@/lib/pageNodes";
 import {
@@ -106,7 +124,7 @@ import {
   readPageLinks,
   setPageLink,
 } from "@/lib/prototypeFlow";
-import { isPageDeviceType, PAGE_HTML_MAX_CHARS } from "@/lib/types";
+import { isPageDeviceType, isScreenDevice, PAGE_DEVICE_TYPES, PAGE_HTML_MAX_CHARS } from "@/lib/types";
 import { isSvgDocument, prepareArtboardHtml } from "@/lib/vectorArtboard";
 
 const TITLE_MAX_CHARS = 120;
@@ -119,11 +137,39 @@ const formatIssues = (issues: z.ZodError["issues"]) =>
 
 const PATCH_ATTEMPTS = 3;
 
-const DEVICE_TYPES = ["desktop", "mobile", "vector"] as const;
+const graphicSide = z.number().int().min(MIN_GRAPHIC_SIDE).max(MAX_GRAPHIC_SIDE).optional();
 
-/** A vector page's artboard gets its marker before sanitizing, so the frame sizes to it. */
-const prepareHtml = (html: string, deviceType: string | undefined) =>
-  sanitizeIframeHtml(deviceType === "vector" ? prepareArtboardHtml(html) : html);
+/** width and height as add_page and update_page take them. Together they make the page a graphic. */
+const checkSize = (args: { width?: number; height?: number; deviceType?: string; html?: string }) => {
+  if ((args.width === undefined) !== (args.height === undefined)) return "Send width and height together.";
+  if (args.width === undefined) return null;
+  if (args.deviceType !== undefined && args.deviceType !== "graphic") {
+    return "width and height make a graphic page. Leave deviceType out.";
+  }
+  if (args.html !== undefined && isSvgDocument(args.html)) {
+    return "An SVG file sets its own size. Leave width and height out.";
+  }
+  return null;
+};
+
+const readSize = ({ width, height }: { width?: number; height?: number }): GraphicSize | null =>
+  width !== undefined && height !== undefined ? { width, height } : null;
+
+/**
+ * Page HTML with the marks its type needs. A vector page's artboard gets its
+ * marker, so the frame sizes to it. A graphic gets its size, and a page that is
+ * no longer one loses it.
+ */
+const markForType = (html: string, deviceType: string | undefined, size: GraphicSize | null) => {
+  if (deviceType === "vector") return prepareArtboardHtml(html);
+  if (deviceType === "graphic") return size ? setGraphicSize(html, size) : html;
+  return clearGraphicSize(html);
+};
+
+const prepareHtml = (html: string, deviceType: string | undefined, size: GraphicSize | null = null) =>
+  sanitizeIframeHtml(markForType(html, deviceType, size));
+
+const GRAPHIC_NEEDS_SIZE = "A graphic page needs width and height, such as 1080 and 1350 for an Instagram post.";
 
 /**
  * Appends the write diagnostics, when there are any, to a success line.
@@ -239,6 +285,7 @@ const listPages: ToolHandler = async (userId, args) => {
         id: page.id,
         title: page.title,
         deviceType: page.deviceType,
+        ...(page.deviceType === "graphic" ? findGraphicSize(page.htmlContent) : {}),
         tab: tabNameById.get(pageTabIds[page.id]),
         ...(groupOf.has(page.id) ? { group: groupOf.get(page.id) } : {}),
         sortOrder: page.sortOrder,
@@ -311,6 +358,21 @@ const arrangeCanvas: ToolHandler = async (userId, args, origin) => {
   );
 };
 
+/** The tab a new page goes on: matched by name, or made. Without a name, the one the user last opened in the editor. */
+const openNamedTab = async (
+  projectId: string,
+  userId: string,
+  name: string | undefined,
+): Promise<{ id: string | undefined } | { error: string }> => {
+  if (!name) return { id: undefined };
+  try {
+    return { id: (await createProjectTabForUser({ projectId, userId, name, reuseByName: true }))?.id };
+  } catch (error) {
+    if (isMissingRelationError(error)) return { error: "Tabs are not set up on this server yet." };
+    throw error;
+  }
+};
+
 const addPage: ToolHandler = async (userId, args) => {
   const parsed = z
     .object({
@@ -318,7 +380,9 @@ const addPage: ToolHandler = async (userId, args) => {
       title: z.string().trim().min(1).max(TITLE_MAX_CHARS),
       html: z.string().min(1).max(PAGE_HTML_MAX_CHARS).optional(),
       copyFromPageId: z.string().trim().min(1).optional(),
-      deviceType: z.enum(DEVICE_TYPES).optional(),
+      deviceType: z.enum(PAGE_DEVICE_TYPES).optional(),
+      width: graphicSide,
+      height: graphicSide,
       tab: z.string().trim().min(1).max(TAB_NAME_MAX_CHARS).optional(),
     })
     .refine((data) => (data.html === undefined) !== (data.copyFromPageId === undefined), {
@@ -326,6 +390,9 @@ const addPage: ToolHandler = async (userId, args) => {
     })
     .safeParse(args);
   if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+
+  const sizeError = checkSize(parsed.data);
+  if (sizeError) return fail(sizeError);
 
   const project = await getProjectForUser(parsed.data.projectId, userId);
   if (!project) return fail("Project not found. Use list_projects for valid ids.");
@@ -343,36 +410,25 @@ const addPage: ToolHandler = async (userId, args) => {
     return fail("copyFromPageId not found in this project. Use list_pages for valid ids.");
   }
 
-  // A named tab is matched by name, or made. Without one the page goes on
-  // the tab the user last opened in the editor.
-  let tabId: string | undefined;
-  if (parsed.data.tab) {
-    try {
-      tabId = (
-        await createProjectTabForUser({
-          projectId: project.id,
-          userId,
-          name: parsed.data.tab,
-          reuseByName: true,
-        })
-      )?.id;
-    } catch (error) {
-      if (isMissingRelationError(error)) return fail("Tabs are not set up on this server yet.");
-      throw error;
-    }
-  }
-
   const sentHtml = parsed.data.html ?? source?.htmlContent ?? "";
   // An SVG file is an artboard unless the agent said otherwise, and a copy
   // keeps its source's type.
+  const size = readSize(parsed.data);
+  if (size && source?.deviceType === "vector") return fail("A vector page is sized by its SVG, so its copy cannot take width and height.");
   const deviceType =
     parsed.data.deviceType ??
-    (isSvgDocument(sentHtml)
-      ? "vector"
-      : isPageDeviceType(source?.deviceType)
-        ? source.deviceType
-        : undefined);
-  const html = prepareHtml(sentHtml, deviceType);
+    (size
+      ? "graphic"
+      : isSvgDocument(sentHtml)
+        ? "vector"
+        : isPageDeviceType(source?.deviceType)
+          ? source.deviceType
+          : undefined);
+  if (deviceType === "graphic" && !size && !findGraphicSize(sentHtml)) return fail(GRAPHIC_NEEDS_SIZE);
+  const html = prepareHtml(sentHtml, deviceType, size);
+
+  const tab = await openNamedTab(project.id, userId, parsed.data.tab);
+  if ("error" in tab) return fail(tab.error);
 
   const page = await createProjectPageForUser({
     projectId: project.id,
@@ -380,7 +436,7 @@ const addPage: ToolHandler = async (userId, args) => {
     title: parsed.data.title,
     deviceType,
     htmlContent: html,
-    tabId,
+    tabId: tab.id,
   });
   if (!page) return fail("Project not found. Use list_projects for valid ids.");
   await setAgentBaseline(page.id, page.htmlContent);
@@ -401,36 +457,54 @@ const updatePage: ToolHandler = async (userId, args) => {
       pageId: z.string().trim().min(1),
       title: z.string().trim().min(1).max(TITLE_MAX_CHARS).optional(),
       html: z.string().min(1).max(PAGE_HTML_MAX_CHARS).optional(),
-      deviceType: z.enum(DEVICE_TYPES).optional(),
+      deviceType: z.enum(PAGE_DEVICE_TYPES).optional(),
+      width: graphicSide,
+      height: graphicSide,
     })
     .refine(
-      (data) => data.title !== undefined || data.html !== undefined || data.deviceType !== undefined,
-      { message: "Provide html, title, or deviceType to update." },
+      (data) => [data.title, data.html, data.deviceType, data.width, data.height].some((value) => value !== undefined),
+      { message: "Provide html, title, deviceType, or width and height to update." },
     )
     .safeParse(args);
   if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+  const { projectId, pageId, title, html: sentHtml } = parsed.data;
+  const sizeError = checkSize(parsed.data);
+  if (sizeError) return fail(sizeError);
 
+  const page = await getProjectPageForUser({ projectId, pageId, userId });
+  if (!page) return fail("Page not found. Use list_pages for valid ids.");
+
+  const size = readSize(parsed.data);
   const deviceType =
     parsed.data.deviceType ??
-    (parsed.data.html !== undefined && isSvgDocument(parsed.data.html) ? "vector" : undefined);
-  const html =
-    parsed.data.html !== undefined ? prepareHtml(parsed.data.html, deviceType) : undefined;
+    (size ? "graphic" : sentHtml !== undefined && isSvgDocument(sentHtml) ? "vector" : undefined);
+  const nextType = deviceType ?? page.deviceType;
+  // New HTML for a graphic keeps the size the page had unless it brings its own.
+  const nextSize = size ?? findGraphicSize(sentHtml ?? page.htmlContent) ?? findGraphicSize(page.htmlContent);
+  if (nextType === "graphic" && !nextSize) return fail(GRAPHIC_NEEDS_SIZE);
+  // A new type or size changes the stored page even when no HTML came with it.
+  const isRestyled = sentHtml === undefined && (size !== null || (nextType === "graphic") !== (page.deviceType === "graphic"));
+  const source = sentHtml ?? (isRestyled ? page.htmlContent : undefined);
+  const html = source === undefined ? undefined : prepareHtml(source, nextType, nextSize);
 
   const updated = await updateProjectPageForUser({
-    projectId: parsed.data.projectId,
-    pageId: parsed.data.pageId,
+    projectId,
+    pageId,
     userId,
-    title: parsed.data.title,
+    title,
     deviceType,
     htmlContent: html,
+    expectedHtmlContent: isRestyled ? page.htmlContent : undefined,
   });
-  if (!updated) return fail("Page not found. Use list_pages for valid ids.");
-  if (html !== undefined) await setAgentBaseline(updated.id, updated.htmlContent);
+  if (!updated) {
+    return fail(isRestyled ? "The page changed meanwhile. Try again." : "Page not found. Use list_pages for valid ids.");
+  }
+  if (html !== undefined) await setAgentBaseline(updated.id, updated.htmlContent, isRestyled ? page.htmlContent : undefined);
 
   const summary = `Updated page "${updated.title}".`;
-  return html === undefined || parsed.data.html === undefined
+  return html === undefined || sentHtml === undefined
     ? succeed(summary)
-    : withWriteNotes(summary, parsed.data.html, html, updated.htmlContent);
+    : withWriteNotes(summary, sentHtml, html, updated.htmlContent);
 };
 
 const patchPage: ToolHandler = async (userId, args) => {
@@ -471,7 +545,10 @@ const patchPage: ToolHandler = async (userId, args) => {
       return fail(`The patched page would exceed ${PAGE_HTML_MAX_CHARS} characters.`);
     }
 
-    const html = sanitizeIframeHtml(patch.html);
+    // A patch can take the size out with the lines around it. The page keeps it.
+    const size = findGraphicSize(patch.html) ?? findGraphicSize(page.htmlContent);
+    const html =
+      page.deviceType === "graphic" ? prepareHtml(patch.html, "graphic", size) : sanitizeIframeHtml(patch.html);
     const updated = await updateProjectPageForUser({
       projectId: parsed.data.projectId,
       pageId: parsed.data.pageId,
@@ -759,7 +836,7 @@ const getPagePng: ToolHandler = async (userId, args) => {
         {
           type: "image",
           data: png.base64,
-          mimeType: "image/png",
+          mimeType: png.mimeType,
         },
         ...(png.fullPage
           ? []
@@ -771,6 +848,103 @@ const getPagePng: ToolHandler = async (userId, args) => {
     if (error instanceof ScreenshotUnavailableError) return fail(error.message);
     throw error;
   }
+};
+
+const PIXEL_ROWS = z.array(z.string().max(MAX_GRID_SIDE * 2)).min(1).max(MAX_GRID_SIDE);
+const cell = z.number().int().min(0).max(MAX_GRID_SIDE - 1).optional();
+
+const NOT_PIXEL_ART =
+  "This page is not pixel art made with draw_pixel_art, or something else was drawn on it since. Use get_page to read it.";
+
+const drawPixelArt: ToolHandler = async (userId, args) => {
+  const parsed = z
+    .object({
+      projectId: z.string().trim().min(1),
+      pageId: z.string().trim().min(1).optional(),
+      title: z.string().trim().min(1).max(TITLE_MAX_CHARS).optional(),
+      tab: z.string().trim().min(1).max(TAB_NAME_MAX_CHARS).optional(),
+      palette: z.record(z.string(), z.string()),
+      rows: PIXEL_ROWS,
+      x: cell,
+      y: cell,
+    })
+    .safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+  const { projectId, pageId, title, tab: tabName, palette, rows, x, y } = parsed.data;
+
+  const project = await getProjectForUser(projectId, userId);
+  if (!project) return fail("Project not found. Use list_projects for valid ids.");
+
+  if (pageId === undefined) {
+    if (x !== undefined || y !== undefined) return fail("x and y place a drawing on an existing sprite. Send its pageId.");
+    const width = [...rows[0]].length;
+    const height = rows.length;
+    if ([width, height].some((side) => side < MIN_GRID_SIDE || side > MAX_GRID_SIDE)) {
+      return fail(`A sprite is ${MIN_GRID_SIDE} to ${MAX_GRID_SIDE} pixels on each side, not ${width} by ${height}.`);
+    }
+    const drawing = drawPixelRows(createPixelGrid(width, height), { rows, palette });
+    if (!drawing.ok) return fail(drawing.error);
+
+    const tab = await openNamedTab(project.id, userId, tabName);
+    if ("error" in tab) return fail(tab.error);
+    const page = await createProjectPageForUser({
+      projectId: project.id,
+      userId,
+      title: title ?? "Pixel art",
+      deviceType: "vector",
+      htmlContent: prepareHtml(pixelGridToHtml(drawing.grid), "vector"),
+      tabId: tab.id,
+    });
+    if (!page) return fail("Project not found. Use list_projects for valid ids.");
+    await setAgentBaseline(page.id, page.htmlContent);
+    return succeed(
+      `Drew "${page.title}" (id: ${page.id}), ${width} by ${height} pixels. Look at it with get_page_png, then fix ` +
+        "parts of it by sending this pageId with only the rows that change and their x and y.",
+    );
+  }
+
+  // Compare-and-swap like patch_page, so pixels the user draws meanwhile stay.
+  for (let attempt = 0; attempt < PATCH_ATTEMPTS; attempt += 1) {
+    const page = await getProjectPageForUser({ projectId, pageId, userId });
+    if (!page) return fail("Page not found. Use list_pages for valid ids.");
+    const grid = readPixelGrid(page.htmlContent);
+    if (!grid) return fail(NOT_PIXEL_ART);
+    const drawing = drawPixelRows(grid, { rows, palette, x, y });
+    if (!drawing.ok) return fail(drawing.error);
+    const next = writePixelGrid(page.htmlContent, drawing.grid);
+    if (next === null) return fail(NOT_PIXEL_ART);
+    const updated = await updateProjectPageForUser({
+      projectId,
+      pageId,
+      userId,
+      title,
+      htmlContent: sanitizeIframeHtml(next),
+      expectedHtmlContent: page.htmlContent,
+    });
+    if (!updated) continue;
+    await setAgentBaseline(updated.id, updated.htmlContent, page.htmlContent);
+    return succeed(`Drew on "${updated.title}", ${grid.width} by ${grid.height} pixels.`);
+  }
+  return fail("The sprite kept changing while drawing. Call get_pixel_art and try again.");
+};
+
+const getPixelArt: ToolHandler = async (userId, args) => {
+  const parsed = z
+    .object({ projectId: z.string().trim().min(1), pageId: z.string().trim().min(1) })
+    .safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+
+  const page = await getProjectPageForUser({ ...parsed.data, userId });
+  if (!page) return fail("Page not found. Use list_pages for valid ids.");
+  const grid = readPixelGrid(page.htmlContent);
+  if (!grid) return fail(NOT_PIXEL_ART);
+  const { palette, rows } = pixelGridToRows(grid);
+  return {
+    content: [
+      text(`"${page.title}" · ${grid.width} by ${grid.height} pixels · palette ${JSON.stringify(palette)}`),
+      text(rows.join("\n")),
+    ],
+  };
 };
 
 const listComments: ToolHandler = async (userId, args) => {
@@ -1142,7 +1316,7 @@ const captureLocalPage: ToolHandler = async (userId, args, origin) => {
       ? await getProjectPageForUser({ projectId: project.id, pageId, userId })
       : null;
     if (!page) return `${name} ${pageId} is not a page in this project. Use list_pages for valid ids.`;
-    if (page.deviceType === "vector") return `${name} ${pageId} is a vector artboard, not a page.`;
+    if (!isScreenDevice(page.deviceType)) return `${name} ${pageId} is a ${page.deviceType} page, not a screen.`;
     return page;
   };
   const compare = await readHtmlPage(parsed.data.comparePageId, "comparePageId");
@@ -1491,6 +1665,8 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
   create_project: createProjectHandler,
   list_pages: listPages,
   add_page: addPage,
+  draw_pixel_art: drawPixelArt,
+  get_pixel_art: getPixelArt,
   arrange_canvas: arrangeCanvas,
   update_page: updatePage,
   patch_page: patchPage,

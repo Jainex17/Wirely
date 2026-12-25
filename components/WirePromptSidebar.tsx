@@ -70,7 +70,7 @@ import {
 import { isWireProgressEvent } from "@/lib/wireProgressEvents";
 import { useWireProgress } from "@/hooks/useWireProgress";
 import { resolveDeviceIntent } from "@/lib/wireFallbackPlan";
-import type { PageDeviceType } from "@/lib/types";
+import { isScreenDevice, type PageDeviceType } from "@/lib/types";
 import type {
   WireProgressPageStatus,
   WireProgressStage,
@@ -1144,12 +1144,23 @@ export default function WirePromptSidebar({
               prompt,
               mentionedPageIds: mentions.map((mention) => mention.pageId),
               pages: storePages,
+              // "All pages" means the screens. Artwork stays in only when it is what the user is on.
               canvasPageIds: storePages
-                .filter((page) => page.tabId === activeTabId)
+                .filter(
+                  (page) =>
+                    page.tabId === activeTabId &&
+                    (page.id === focusedPageId || isScreenDevice(page.deviceType ?? "desktop")),
+                )
                 .map((page) => page.id),
               focusedPageId,
             });
       if (target.kind === "none") return;
+      const targetIds = target.kind === "page" ? [target.pageId] : target.kind === "pages" ? target.pageIds : [];
+      const artwork = storePages.find((page) => targetIds.includes(page.id) && !isScreenDevice(page.deviceType ?? "desktop"));
+      if (artwork) {
+        toast.error(`"${artwork.title}" is artwork, not a screen. Ask your connected agent to change it, or pick a screen.`);
+        return;
+      }
       if (target.kind === "pages" && target.droppedCount > 0) {
         toast.message(
           `A run can edit up to ${MAX_PROMPT_TARGET_PAGES} frames, so ${target.droppedCount} ` +

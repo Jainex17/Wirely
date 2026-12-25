@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { MessageSquarePlus, Monitor, PenTool, Smartphone } from "lucide-react";
+import { Image as ImageIcon, MessageSquarePlus, Monitor, PenTool, Smartphone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/sonner";
 import { CommentCard, CommentPin, numberCommentsByPage } from "@/components/ReviewComments";
@@ -19,6 +19,7 @@ import HoverTips from "@/components/HoverTips";
 const COMMENT_SYNC_INTERVAL_MS = 20_000;
 const MAX_FRAME_HEIGHT = 20_000;
 const STAGE_PADDING = 48;
+const DEVICE_ICONS = { desktop: Monitor, mobile: Smartphone, vector: PenTool, graphic: ImageIcon } as const;
 
 interface SharePage {
   id: string;
@@ -65,7 +66,8 @@ export default function ShareViewer({
   const page = pages.find((candidate) => candidate.id === pageId) ?? pages[0];
   const frame = getPageFrameSize({ deviceType: page.deviceType, iframeHtml: page.html }, "desktop");
   const deviceWidth = frame.width;
-  const height = Math.max(frameHeight, frame.height);
+  // A graphic is cut off at its size, though its content may measure taller.
+  const height = page.deviceType === "graphic" ? frame.height : Math.max(frameHeight, frame.height);
   const scale = stageWidth > 0 ? Math.min(1, (stageWidth - STAGE_PADDING) / deviceWidth) : 1;
   const reporterId = `wirely-share-${page.id}`;
   const isBrowser = useIsBrowser();
@@ -218,12 +220,7 @@ export default function ShareViewer({
       <div className="flex min-h-0 flex-1">
         <nav className="w-56 shrink-0 overflow-y-auto border-r border-border bg-card p-2" aria-label="Frames">
           {pages.map((candidate) => {
-            const Icon =
-              candidate.deviceType === "mobile"
-                ? Smartphone
-                : candidate.deviceType === "vector"
-                  ? PenTool
-                  : Monitor;
+            const Icon = DEVICE_ICONS[candidate.deviceType];
             const openCount = comments.filter(
               (comment) => comment.pageId === candidate.id && comment.resolvedAt === null,
             ).length;

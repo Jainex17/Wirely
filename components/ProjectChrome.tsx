@@ -11,6 +11,7 @@ import { ArrowLeft, Play } from "lucide-react";
 import Link from "next/link";
 import { createContext, type ReactNode, use, useRef, useState } from "react";
 import ImportDialog from "@/components/ImportDialog";
+import NewFrameMenu from "@/components/NewFrameMenu";
 import ShareProjectButton from "@/components/ShareProjectButton";
 import { toast } from "@/components/ui/sonner";
 import { cn } from "@/lib/utils";
@@ -135,11 +136,12 @@ export function FloatingProjectHeader({ end }: { end: ReactNode }) {
   );
 }
 
-/** Import, Play, and Share. Share is the one filled button, as in Figma. */
+/** New, Import, Play, and Share. Share is the one filled button, as in Figma. */
 export function ProjectActions() {
   const { projectId } = useProjectChrome();
   return (
     <div className="flex items-center gap-1">
+      <NewFrameMenu projectId={projectId} />
       <ImportDialog projectId={projectId} />
       <Link
         href={`/wire/${projectId}/prototype`}
