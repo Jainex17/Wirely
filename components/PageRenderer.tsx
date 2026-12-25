@@ -831,12 +831,12 @@ export default React.memo(function PageRenderer({
     return () => observer.disconnect();
   }, [stageEl]);
 
-  const previewFrameHeight = Math.max(currentDevice.height, 640);
+  // A graphic does not reflow, so its preview is its own size and the stage scrolls.
+  const previewFrameHeight = isGraphic ? currentDevice.height : Math.max(currentDevice.height, 640);
   const previewMaxWidth = Math.max(0, stageWidth - PREVIEW_HANDLE_GUTTER * 2);
-  const previewWidth = clampPreviewWidth(
-    previewWidthOverride ?? currentDevice.width,
-    previewMaxWidth,
-  );
+  const previewWidth = isGraphic
+    ? currentDevice.width
+    : clampPreviewWidth(previewWidthOverride ?? currentDevice.width, previewMaxWidth);
 
   /**
    * Drag-to-resize, the way the browser's own device toolbar works.
@@ -1114,8 +1114,9 @@ export default React.memo(function PageRenderer({
               label: "Edit pixels",
               icon: Grid2x2,
               onClick: () => {
-                onFocusPage?.(page.id);
-                useEditorStore.getState().setActiveTool("pen");
+                const { focusPage, setActiveTool } = useEditorStore.getState();
+                focusPage(page.id);
+                setActiveTool("pen");
               },
             },
             {
@@ -2219,12 +2220,12 @@ export default React.memo(function PageRenderer({
                 {page.title}
               </DialogTitle>
               <DialogDescription className="text-xs leading-5 text-muted-foreground">
-                Pick a breakpoint or drag the edge to resize. Press Escape to close.
+                {isGraphic ? "Shown at full size." : "Pick a breakpoint or drag the edge to resize."} Press Escape to close.
               </DialogDescription>
             </div>
 
             <div className="flex shrink-0 items-center gap-3">
-              <div className="flex items-center rounded-md border border-border p-0.5">
+              <div className={cn("flex items-center rounded-md border border-border p-0.5", isGraphic && "hidden")}>
                 {PREVIEW_BREAKPOINTS.map(({ label, width }) => (
                   <button
                     key={width}
@@ -2292,7 +2293,8 @@ export default React.memo(function PageRenderer({
                 title={`${page.title} preview`}
                 srcDoc={previewSrcDoc}
                 className={cn(
-                  "block size-full rounded-lg border border-border bg-background shadow-sm",
+                  "block size-full bg-background shadow-sm",
+                  !isGraphic && "rounded-lg border border-border",
                   // The frame must not eat the pointer mid-drag.
                   isResizingPreview && "pointer-events-none select-none",
                 )}
@@ -2300,7 +2302,7 @@ export default React.memo(function PageRenderer({
                 referrerPolicy="no-referrer"
               />
 
-              {(["left", "right"] as const).map((side) => (
+              {(isGraphic ? [] : (["left", "right"] as const)).map((side) => (
                 <div
                   key={side}
                   data-side={side}

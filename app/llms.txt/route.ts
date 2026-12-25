@@ -38,6 +38,8 @@ Commands for Cursor, Codex, opencode, and clients that cannot open a browser are
 
 - list_projects, create_project: find or create the project to design in.
 - add_page, patch_page, update_page, get_page: write and edit HTML pages.
+- add_page with width and height: make a social post, story, or link card at an exact size.
+- draw_pixel_art, get_pixel_art: draw and read pixel art as rows of text.
 - get_page_png: render a page to an image to check it.
 - list_comments, resolve_comment: read and close review comments.
 - wait_for_feedback: wait for comments the user sends from the canvas.

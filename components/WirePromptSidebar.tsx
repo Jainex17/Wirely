@@ -56,6 +56,7 @@ import { stampNodeIds } from "@/lib/pageNodes";
 import {
   filterMentionPages,
   findMentionQuery,
+  hasAllPagesIntent,
   inferPromptTarget,
   MAX_PROMPT_TARGET_PAGES,
   mentionLabel,
@@ -1144,12 +1145,14 @@ export default function WirePromptSidebar({
               prompt,
               mentionedPageIds: mentions.map((mention) => mention.pageId),
               pages: storePages,
-              // "All pages" means the screens. Artwork stays in only when it is what the user is on.
+              // "All pages" means the screens. Otherwise the page the user is on
+              // counts, so a prompt about artwork is refused, not run on a screen.
               canvasPageIds: storePages
                 .filter(
                   (page) =>
                     page.tabId === activeTabId &&
-                    (page.id === focusedPageId || isScreenDevice(page.deviceType ?? "desktop")),
+                    (isScreenDevice(page.deviceType ?? "desktop") ||
+                      (page.id === focusedPageId && !hasAllPagesIntent(prompt))),
                 )
                 .map((page) => page.id),
               focusedPageId,

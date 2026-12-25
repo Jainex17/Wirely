@@ -103,6 +103,19 @@ export const writePixelGrid = (html: string, grid: PixelGrid) => {
   return html.slice(0, span.openEnd) + gridPaths(grid) + html.slice(span.closeStart);
 };
 
+/**
+ * Applies the change from `before` to `after` to `current`, cell by cell, so
+ * two people drawing on one sprite both keep their pixels. Null when any of the
+ * three is not a sprite of the same size.
+ */
+export const mergePixelEdit = (current: string, before: string, after: string) => {
+  const [grid, from, to] = [current, before, after].map(readPixelGrid);
+  if (!grid || !from || !to || from.width !== to.width || from.height !== to.height) return null;
+  if (grid.width !== to.width || grid.height !== to.height) return null;
+  const cells = grid.cells.map((color, index) => (from.cells[index] === to.cells[index] ? color : to.cells[index]));
+  return writePixelGrid(current, { ...grid, cells });
+};
+
 /** Every cell on the line between two cells, so a fast stroke leaves no gaps. */
 export const lineCells = (from: { x: number; y: number }, to: { x: number; y: number }) => {
   const steps = Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y));

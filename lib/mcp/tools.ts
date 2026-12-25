@@ -161,7 +161,7 @@ const readSize = ({ width, height }: { width?: number; height?: number }): Graph
  * no longer one loses it.
  */
 const markForType = (html: string, deviceType: string | undefined, size: GraphicSize | null) => {
-  if (deviceType === "vector") return prepareArtboardHtml(html);
+  if (deviceType === "vector") return prepareArtboardHtml(clearGraphicSize(html));
   if (deviceType === "graphic") return size ? setGraphicSize(html, size) : html;
   return clearGraphicSize(html);
 };
@@ -475,6 +475,9 @@ const updatePage: ToolHandler = async (userId, args) => {
   if (!page) return fail("Page not found. Use list_pages for valid ids.");
 
   const size = readSize(parsed.data);
+  if (size && page.deviceType === "vector" && sentHtml === undefined) {
+    return fail("A vector page is sized by the width and height on its <svg>. Change those with patch_page.");
+  }
   const deviceType =
     parsed.data.deviceType ??
     (size ? "graphic" : sentHtml !== undefined && isSvgDocument(sentHtml) ? "vector" : undefined);

@@ -46,8 +46,11 @@ export const setGraphicSize = (html: string, size: GraphicSize) => {
   const height = clampSide(size.height);
   const page = clearGraphicSize(html);
   // !important, since the page's own body rules often set a height or a margin.
-  const box = `box-sizing:border-box!important;width:${width}px!important;min-width:0!important;max-width:none!important;height:${height}px!important;min-height:0!important;max-height:none!important;margin:0!important;overflow:hidden!important`;
-  const style = `<style data-wirely-frame="${width}x${height}">html,body{${box}}</style>`;
+  const box = `box-sizing:border-box!important;width:${width}px!important;min-width:0!important;max-width:none!important;height:${height}px!important;min-height:0!important;max-height:none!important;margin:0!important;overflow:visible!important`;
+  // Paint containment cuts off what runs over, positioned elements included,
+  // without locking the scroll of a window smaller than the graphic, which
+  // overflow: hidden on body does.
+  const style = `<style data-wirely-frame="${width}x${height}">html,body{${box}}body{contain:paint!important}</style>`;
   const at = /<head\b[^>]*>/i.exec(page) ?? /<html\b[^>]*>/i.exec(page) ?? /^\s*<!doctype[^>]*>/i.exec(page);
   const start = at ? at.index + at[0].length : 0;
   return page.slice(0, start) + style + page.slice(start);

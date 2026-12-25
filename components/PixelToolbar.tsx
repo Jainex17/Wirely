@@ -34,15 +34,17 @@ export default memo(function PixelToolbar({ html }: { html: string }) {
     <div
       role="toolbar"
       aria-label="Pixel art"
-      className="absolute bottom-16 left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-sidebar p-1 shadow-xl"
+      className="absolute bottom-16 left-1/2 z-20 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-sidebar p-1 shadow-xl"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
     >
-      {TOOLS.map(({ tool: value, label, detail, icon: Icon }) => (
-        <ToolButton key={value} label={label} detail={detail} isActive={tool === value} onClick={() => setTool(value)}>
-          <Icon className="h-4 w-4" />
-        </ToolButton>
-      ))}
+      <div className="flex shrink-0 gap-1">
+        {TOOLS.map(({ tool: value, label, detail, icon: Icon }) => (
+          <ToolButton key={value} label={label} detail={detail} isActive={tool === value} onClick={() => setTool(value)}>
+            <Icon className="h-4 w-4" />
+          </ToolButton>
+        ))}
+      </div>
       <ToolbarDivider />
       <label
         data-tip="Choose any color"

@@ -31,12 +31,12 @@ interface PixelEditLayerProps {
  * The pen on a sprite. It covers the frame with its own drawing of the grid on
  * a checkerboard, so erased pixels show as transparent while the page under it
  * is unchanged. A stroke is held here until the pointer lifts, then saved as
- * one edit and one undo step. Only the cells it touched are written, so pixels
- * an agent drew meanwhile stay.
+ * one edit and one undo step. Only the cells it touched change, so pixels an
+ * agent drew meanwhile stay, see `persistPixels` in store/pageEdits.ts.
  */
 export default function PixelEditLayer({ pageId, grid, width, height, onCommit }: PixelEditLayerProps) {
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
-  const strokeRef = React.useRef<{ cells: Map<number, string | null>; last: { x: number; y: number } } | null>(null);
+  const strokeRef = React.useRef<{ cells: Map<number, string | null>; last: { x: number; y: number }; pointerId: number } | null>(null);
   const showLines = useEditorStore((state) => (width / grid.width) * scaleFromZoom(state.camera.zoom) >= MIN_LINE_GAP);
 
   const paint = React.useCallback(() => {
@@ -75,6 +75,8 @@ export default function PixelEditLayer({ pageId, grid, width, height, onCommit }
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     event.stopPropagation();
+    // A second finger must not end the first one's stroke.
+    if (strokeRef.current) return;
     useEditorStore.getState().setFocusedPage(pageId);
     const at = toCell(event);
     if (!isInside(at)) return;
@@ -95,13 +97,13 @@ export default function PixelEditLayer({ pageId, grid, width, height, onCommit }
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    strokeRef.current = { cells: new Map([[index, tool === "eraser" ? null : color]]), last: at };
+    strokeRef.current = { cells: new Map([[index, tool === "eraser" ? null : color]]), last: at, pointerId: event.pointerId };
     paint();
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const stroke = strokeRef.current;
-    if (!stroke) return;
+    if (stroke?.pointerId !== event.pointerId) return;
     const at = toCell(event);
     if (at.x === stroke.last.x && at.y === stroke.last.y) return;
     const [ink] = stroke.cells.values();
@@ -121,6 +123,17 @@ export default function PixelEditLayer({ pageId, grid, width, height, onCommit }
     paint();
   };
 
+  const handlePointerEnd = (event: React.PointerEvent) => {
+    if (strokeRef.current?.pointerId === event.pointerId) endStroke();
+  };
+
+  // Space and the tool keys take this layer away mid-stroke. What was drawn is kept.
+  const endStrokeRef = React.useRef(endStroke);
+  React.useEffect(() => {
+    endStrokeRef.current = endStroke;
+  });
+  React.useEffect(() => () => endStrokeRef.current(), []);
+
   const cell = width / grid.width;
   return (
     <div
@@ -135,8 +148,8 @@ export default function PixelEditLayer({ pageId, grid, width, height, onCommit }
       }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={endStroke}
-      onPointerCancel={endStroke}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
     >
       <canvas
         ref={canvasRef}

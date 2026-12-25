@@ -39,24 +39,81 @@ import {
   transferNode,
   wrapNode,
 } from "@/lib/pageTree";
+import { mergePixelEdit } from "@/lib/pixelArt";
 import { PAGE_HTML_MAX_CHARS, type PageDeviceType } from "@/lib/types";
 import { readArtboardSize } from "@/lib/vectorArtboard";
 import { getCanvasFrame } from "@/store/canvasDrop";
 import { useEditorStore } from "@/store/useEditorStore";
+
+type PageSave = { pageId: string; html: string; before: string };
+
+const PIXEL_SAVE_ATTEMPTS = 4;
+
+/** The last save of each sprite, which the next one waits for. */
+const pixelSaves = new Map<string, Promise<void>>();
+
+/**
+ * Saves an edit to a sprite. Strokes come faster than saves finish and an agent
+ * may be drawing on the same sprite, so saves go one at a time, each only onto
+ * the HTML it was made from. When the server holds something else, the edit's
+ * own cells are drawn on that instead.
+ */
+const persistPixels = (projectId: string, { pageId, html, before }: PageSave) => {
+  const url = `/api/projects/${projectId}/pages`;
+  const save = async () => {
+    let expected = before;
+    let next = html;
+    for (let attempt = 0; attempt < PIXEL_SAVE_ATTEMPTS; attempt += 1) {
+      const response = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pages: [{ id: pageId, htmlContent: next, expectedHtmlContent: expected }] }),
+      });
+      if (response.ok) {
+        // Shows what was merged in, unless a newer stroke is already on top.
+        const { pages, setPageHtml } = useEditorStore.getState();
+        const shown = pages.find((page) => page.id === pageId)?.iframeHtml;
+        if (next !== html && shown === html) setPageHtml(pageId, next);
+        return;
+      }
+      if (response.status !== 409) throw new Error(`Page save failed with status ${response.status}`);
+      const latest = await fetch(url, { cache: "no-store" });
+      const payload = (await latest.json().catch(() => null)) as {
+        pages?: Array<{ id: string; htmlContent: string }>;
+      } | null;
+      const current = payload?.pages?.find((page) => page.id === pageId)?.htmlContent;
+      const merged = current === undefined ? null : mergePixelEdit(current, before, html);
+      if (current === undefined || merged === null) throw new Error("The sprite changed into something else.");
+      expected = current;
+      next = merged;
+    }
+    throw new Error("The sprite kept changing.");
+  };
+  const saving = (pixelSaves.get(pageId) ?? Promise.resolve()).then(save);
+  // The next stroke saves whether or not this one did.
+  const settled = saving.catch(() => undefined);
+  pixelSaves.set(pageId, settled);
+  void settled.then(() => {
+    if (pixelSaves.get(pageId) === settled) pixelSaves.delete(pageId);
+  });
+  return saving;
+};
 
 /**
  * Saves one page through its own route, or several through the batch route,
  * which writes all of them or none. Counted in the editor's saving indicator.
  * Throws when the save fails.
  */
-const persistPagesHtml = async (
-  projectId: string,
-  pages: Array<{ pageId: string; html: string; before: string }>,
-) => {
+const persistPagesHtml = async (projectId: string, pages: PageSave[]) => {
   const { beginSaving, endSaving } = useEditorStore.getState();
   beginSaving();
   try {
     const [only] = pages;
+    // Only an edit from one state of a sprite to another merges with itself.
+    if (pages.length === 1 && mergePixelEdit(only.before, only.before, only.html) !== null) {
+      await persistPixels(projectId, only);
+      return;
+    }
     const response =
       pages.length === 1
         ? await fetch(`/api/projects/${projectId}/pages/${only.pageId}`, {

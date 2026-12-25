@@ -74,7 +74,7 @@ export async function GET(request: Request, context: RouteContext) {
     }
 
     if (params.get("format") === "jpg") {
-      const jpeg = await renderPageJpeg(html, page.deviceType);
+      const jpeg = await renderPageJpeg(html, page.deviceType, MAX_DOWNLOAD_BYTES);
       return new Response(Buffer.from(jpeg), {
         status: 200,
         headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store" },
