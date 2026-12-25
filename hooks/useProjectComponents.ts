@@ -12,17 +12,19 @@ export type ComponentsStatus = "loading" | "ready" | "unavailable" | "failed";
  * mounted: without the list the canvas cannot tell a copy from plain markup.
  */
 export const useProjectComponents = (projectId: string) => {
-  const components = useEditorStore((state) => state.components);
+  const componentsStamp = useEditorStore((state) => state.componentsStamp);
   const pages = useEditorStore((state) => state.pages);
   const [status, setStatus] = useState<ComponentsStatus>("loading");
   // Only the newest load's answer is used.
   const listVersionRef = useRef(0);
   const loadRef = useRef(() => {});
-  /** References that already had their load, so one that stays unknown is not asked for again. */
-  const askedRef = useRef(new Set<string>());
+  /** The server's stamp of the list in the store. */
+  const loadedStampRef = useRef<string | null>(null);
 
   useEffect(() => {
     useEditorStore.getState().setComponents([]);
+    useEditorStore.getState().setComponentsStamp(null);
+    loadedStampRef.current = null;
     let cancelled = false;
     const load = () => {
       if (document.visibilityState === "hidden") return;
@@ -31,11 +33,16 @@ export const useProjectComponents = (projectId: string) => {
       void fetch(`/api/projects/${projectId}/components`, { cache: "no-store" })
         .then(async (response) => {
           if (!response.ok) throw new Error(`status ${response.status}`);
-          const payload = (await response.json()) as { components: ProjectComponent[]; unavailable?: boolean };
+          const payload = (await response.json()) as {
+            components: ProjectComponent[];
+            stamp: string;
+            unavailable?: boolean;
+          };
           if (cancelled || version !== listVersionRef.current) return;
           const state = useEditorStore.getState();
           // A component was made, changed, or deleted while this was out, so ask again.
           if (state.components !== before) return load();
+          loadedStampRef.current = payload.stamp;
           state.setComponents(payload.components);
           setStatus(payload.unavailable ? "unavailable" : "ready");
         })
@@ -62,19 +69,11 @@ export const useProjectComponents = (projectId: string) => {
     return counts;
   }, [copies]);
 
-  // Agents create and change components while the editor is open, and a page
-  // that mentions one the list does not have is the sign.
+  // Agents create, change, and delete components while the editor is open. The
+  // page poll says when, even when no page changed.
   useEffect(() => {
-    if (status !== "ready") return;
-    const versions = new Map(components.map((component) => [component.id.toLowerCase(), component.version]));
-    const unknown = copies
-      .filter((copy) => copy.version > (versions.get(copy.componentId) ?? 0))
-      .map((copy) => `${copy.componentId}:${copy.version}`)
-      .filter((reference) => !askedRef.current.has(reference));
-    if (unknown.length === 0) return;
-    for (const reference of unknown) askedRef.current.add(reference);
-    loadRef.current();
-  }, [components, copies, status]);
+    if (componentsStamp !== null && componentsStamp !== loadedStampRef.current) loadRef.current();
+  }, [componentsStamp]);
 
   return { status, copyCounts };
 };

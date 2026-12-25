@@ -156,6 +156,8 @@ export interface ProjectState {
   comments: ProjectComment[];
   /** The project's linked components, loaded by the pages panel. */
   components: ProjectComponent[];
+  /** The server's component stamp in the last poll. A change means `components` is out of date. */
+  componentsStamp: string | null;
 }
 
 export interface EditorState extends CanvasState, ProjectState {
@@ -188,6 +190,7 @@ export interface EditorState extends CanvasState, ProjectState {
   setComparePageIds: (pageIds: [string, string] | null) => void;
   setComments: (comments: ProjectComment[]) => void;
   setComponents: (components: ProjectComponent[]) => void;
+  setComponentsStamp: (stamp: string | null) => void;
   setActiveTool: (tool: CanvasTool) => void;
   setActiveCommentId: (commentId: string | null) => void;
   /** Opens a comment and pans the canvas to its pin, keeping the zoom. */
@@ -285,6 +288,7 @@ const generateEmptyState = (): Pick<
   | "agentEdits"
   | "comments"
   | "components"
+  | "componentsStamp"
 > => ({
   tabs: [PLACEHOLDER_TAB],
   pages: [placeholderPage(PLACEHOLDER_TAB.id)],
@@ -295,6 +299,7 @@ const generateEmptyState = (): Pick<
   agentEdits: {},
   comments: [],
   components: [],
+  componentsStamp: null,
 });
 
 const DEFAULT_CANVAS_STATE: CanvasState = {
@@ -879,6 +884,7 @@ export const useEditorStore = create<EditorState>()(
       setComparePageIds: (comparePageIds) => set({ comparePageIds }),
       setComments: (comments) => set({ comments }),
       setComponents: (components) => set({ components }),
+      setComponentsStamp: (componentsStamp) => set({ componentsStamp }),
       setActiveTool: (activeTool) => set({ activeTool }),
       setActiveCommentId: (activeCommentId) => set({ activeCommentId }),
       focusComment: (commentId) => {
@@ -1250,6 +1256,7 @@ export const useEditorStore = create<EditorState>()(
             comments: state.comments,
             // A reload of the same project. The Components folder clears them for another.
             components: state.components,
+            componentsStamp: state.componentsStamp,
             tabs,
             activeTabId,
             tabCameras: Object.fromEntries(

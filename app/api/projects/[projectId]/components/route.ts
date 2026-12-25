@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { MAX_COMPONENT_CHARS } from "@/lib/components";
-import { listProjectComponents } from "@/lib/db/queries/components";
+import { getComponentsStamp, listProjectComponents } from "@/lib/db/queries/components";
 import { getProjectForUser } from "@/lib/db/queries/projects";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
 import { readJsonBodyWithLimit } from "@/lib/http/readJsonBodyWithLimit";
@@ -28,13 +28,16 @@ export async function GET(_request: Request, context: RouteContext) {
     if (!isUuid(projectId) || !(await getProjectForUser(projectId, sessionUser.id))) {
       return NextResponse.json({ error: "Project not found." }, { status: 404 });
     }
+    // Read first. A change landing in between then leaves a new list under the
+    // old stamp, which the editor loads again, and not the other way round.
+    const stamp = await getComponentsStamp(projectId);
     return NextResponse.json(
-      { components: await listProjectComponents(projectId) },
+      { components: await listProjectComponents(projectId), stamp },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
     // A database without the components migration has no table yet.
-    if (isMissingRelationError(error)) return NextResponse.json({ components: [], unavailable: true });
+    if (isMissingRelationError(error)) return NextResponse.json({ components: [], stamp: "", unavailable: true });
     logger.error("components_list_failed", { error });
     return NextResponse.json({ error: "Could not list components." }, { status: 500 });
   }

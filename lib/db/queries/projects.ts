@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
-import { getReferencedComponents } from "@/lib/db/queries/components";
+import { getComponentsStamp, getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
 import { readProjectTabRows, resolveNewPageTab, writePageTab } from "@/lib/db/queries/tabs";
 import { COMPONENT_ATTRIBUTE, syncComponents } from "@/lib/components";
@@ -282,7 +282,7 @@ export const listProjectPageChangesForUser = async ({
   const db = getDb();
   // The editor polls this every few seconds, so the ownership check shares the
   // round trip with the reads and a failed check drops what they returned.
-  const [project, idRows, changed, arrangement, tabRows] = await Promise.all([
+  const [project, idRows, changed, arrangement, tabRows, componentsStamp] = await Promise.all([
     getProjectForUser(projectId, userId),
     db
       .select({ id: projectPages.id })
@@ -302,6 +302,7 @@ export const listProjectPageChangesForUser = async ({
       .orderBy(asc(projectPages.sortOrder)),
     getCanvasArrangement(projectId, since),
     readProjectTabRows(db, projectId),
+    getComponentsStamp(projectId),
   ]);
   if (!project) return null;
 
@@ -313,6 +314,7 @@ export const listProjectPageChangesForUser = async ({
     changed: batch,
     resumeFrom,
     arrangement,
+    componentsStamp,
     ...resolvePageTabs({ projectId, ...tabRows, pageIds }),
   };
 };

@@ -128,6 +128,11 @@ export type SaveComponentResult =
 
 const KEPT_CHANGING = { ok: false, error: "The component kept changing while saving. Try again." } as const;
 
+const FULL = {
+  ok: false,
+  error: `A project holds up to ${MAX_COMPONENTS_PER_PROJECT} components and 4 MB of them together. Delete one or make one smaller.`,
+} as const;
+
 const finishSave = async (component: ComponentRow, created: boolean, removedParts: number) => {
   const pages = await refreshPages(component.projectId);
   const countCopies = (html: string) => listCopies(html).filter((copy) => copy.componentId === component.id).length;
@@ -181,9 +186,7 @@ export const saveProjectComponent = async (
     const saved = current
       ? await updateProjectComponent(current, { html: prepared.html, codePath })
       : await insertProjectComponent({ projectId, name, html: prepared.html, codePath });
-    if (saved === "full") {
-      return { ok: false, error: `A project holds up to ${MAX_COMPONENTS_PER_PROJECT} components. Delete one to add another.` };
-    }
+    if (saved === "full") return FULL;
     if (saved) return finishSave(saved, !current, prepared.removedParts);
   }
   return KEPT_CHANGING;
@@ -217,6 +220,7 @@ export const changeProjectComponent = async (
     }
 
     const saved = await updateProjectComponent(current, { html });
+    if (saved === "full") return FULL;
     if (saved) return finishSave(saved, false, 0);
   }
   return KEPT_CHANGING;

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import {
   type ComponentSource,
   extendHistory,
@@ -27,6 +27,23 @@ export const listProjectComponents = async (projectId: string): Promise<ProjectC
     .from(projectComponents)
     .where(eq(projectComponents.projectId, projectId))
     .orderBy(asc(projectComponents.name));
+
+/**
+ * Changes whenever a component is added, changed, or deleted, so an open editor
+ * knows to load the list again. Empty on a database without the table.
+ */
+export const getComponentsStamp = async (projectId: string) => {
+  try {
+    const [row] = await getDb()
+      .select({ stamp: sql<string>`count(*) || ' ' || coalesce(max(${projectComponents.updatedAt})::text, '')` })
+      .from(projectComponents)
+      .where(eq(projectComponents.projectId, projectId));
+    return row?.stamp ?? "";
+  } catch (error) {
+    if (isMissingRelationError(error)) return "";
+    throw error;
+  }
+};
 
 /** The components a page's HTML uses, with their past versions. No query for a page that uses none. */
 export const getReferencedComponents = async (projectId: string, html: string): Promise<ComponentSource[]> => {
@@ -67,9 +84,21 @@ export const getProjectComponent = async (projectId: string, by: { id: string } 
   return row ?? null;
 };
 
+// The editor loads every component in one response, and the host refuses one over 4.5 MB.
+const MAX_PROJECT_COMPONENTS_BYTES = 4_000_000;
+
+/** Whether the project's components still fit one response with `html` in place of component `id`. */
+const hasRoomFor = async (projectId: string, html: string, id?: string) => {
+  const [row] = await getDb()
+    .select({ bytes: sql<string>`coalesce(sum(octet_length(to_json(${projectComponents.html})::text)), 0)` })
+    .from(projectComponents)
+    .where(and(eq(projectComponents.projectId, projectId), id ? ne(projectComponents.id, id) : undefined));
+  return Number(row?.bytes ?? 0) + Buffer.byteLength(JSON.stringify(html)) <= MAX_PROJECT_COMPONENTS_BYTES;
+};
+
 export type ComponentRow = NonNullable<Awaited<ReturnType<typeof getProjectComponent>>>;
 
-/** Adds a component. Null when the name is taken, "full" when the project has too many. */
+/** Adds a component. Null when the name is taken, "full" when the project has too many or they are too large together. */
 export const insertProjectComponent = async (values: {
   projectId: string;
   name: string;
@@ -78,20 +107,23 @@ export const insertProjectComponent = async (values: {
 }) => {
   const db = getDb();
   const count = await db.$count(projectComponents, eq(projectComponents.projectId, values.projectId));
-  if (count >= MAX_COMPONENTS_PER_PROJECT) return "full" as const;
+  if (count >= MAX_COMPONENTS_PER_PROJECT || !(await hasRoomFor(values.projectId, values.html))) return "full" as const;
   const [row] = await db.insert(projectComponents).values(values).onConflictDoNothing().returning();
   return row ?? null;
 };
 
 /**
  * Writes a change to the component `current` was read from. HTML that differs
- * makes a new version. Null when another save got there first.
+ * makes a new version. Null when another save got there first, "full" when it
+ * would make the project's components too large together.
  */
 export const updateProjectComponent = async (
   current: ComponentRow,
   { html, codePath }: { html: string; codePath?: string | null },
 ) => {
   const isNewVersion = html !== current.html;
+  // Making one smaller is always allowed, since that is the way out.
+  if (html.length > current.html.length && !(await hasRoomFor(current.projectId, html, current.id))) return "full" as const;
   const [row] = await getDb()
     .update(projectComponents)
     .set({
