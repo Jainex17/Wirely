@@ -299,12 +299,15 @@ const withBrowserRetry = async <T>(render: () => Promise<T>): Promise<T> => {
   }
 };
 
-/** The best JPEG of the viewport that fits in `maxBytes`. */
+/** The best JPEG of the viewport that fits in `maxBytes`. Fails with a reason when none does. */
 const screenshotJpeg = async (page: Page, maxBytes: number) => {
   let jpeg = await page.screenshot({ type: "jpeg", quality: 92 });
-  for (const quality of [80, 60, 40]) {
+  for (const quality of [80, 60, 40, 20]) {
     if (jpeg.byteLength <= maxBytes) break;
     jpeg = await page.screenshot({ type: "jpeg", quality });
+  }
+  if (jpeg.byteLength > maxBytes) {
+    throw new ScreenshotUnavailableError("This graphic is too large and detailed to export. Make its width and height smaller.");
   }
   return jpeg;
 };

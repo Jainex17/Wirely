@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { createPixelGrid, pixelGridToHtml, readPixelGrid, writePixelGrid } from "@/lib/pixelArt";
 import { createHtmlHistory } from "@/lib/htmlHistory";
 
 describe("createHtmlHistory", () => {
@@ -47,6 +48,28 @@ describe("createHtmlHistory", () => {
 
     expect(history.step("undo", () => "agent rewrite")).toBe("stale");
     expect(history.step("undo", () => "v2")).toBeNull();
+  });
+
+  it("undoes a stroke on a sprite an agent drew on since, and keeps the agent's pixels", () => {
+    const paint = (html: string, cells: Record<number, string>) => {
+      const grid = readPixelGrid(html)!;
+      for (const [index, color] of Object.entries(cells)) grid.cells[Number(index)] = color;
+      return writePixelGrid(html, grid)!;
+    };
+    const cellsOf = (html: string) => readPixelGrid(html)!.cells.slice(0, 4);
+    const blank = pixelGridToHtml(createPixelGrid(8, 8));
+    const stroke = paint(blank, { 0: "#ff0000", 1: "#ff0000" });
+    const withAgent = paint(stroke, { 1: "#00ff00", 2: "#00ff00" });
+
+    const history = createHtmlHistory();
+    history.record([{ pageId: "a", before: blank, after: stroke }]);
+    const undone = history.step("undo", () => withAgent);
+    if (!undone || undone === "stale") throw new Error("nothing to undo");
+    expect(cellsOf(undone[0].html)).toEqual([null, "#00ff00", "#00ff00", null]);
+
+    const redone = history.step("redo", () => undone[0].html);
+    if (!redone || redone === "stale") throw new Error("nothing to redo");
+    expect(cellsOf(redone[0].html)).toEqual(["#ff0000", "#00ff00", "#00ff00", null]);
   });
 
   it("drops the redo stack on a new edit", () => {

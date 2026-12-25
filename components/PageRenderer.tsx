@@ -1982,13 +1982,15 @@ export default React.memo(function PageRenderer({
             ) : null}
             {isPenMode && pixelGrid && projectId ? (
               <PixelEditLayer
+                // A stroke belongs to the grid it started on.
+                key={`${pixelGrid.width}x${pixelGrid.height}`}
                 pageId={page.id}
                 grid={pixelGrid}
                 width={currentDevice.width}
                 height={currentDevice.height}
                 onCommit={(edit) =>
                   commitPageEdit(projectId, page.id, edit, {
-                    invalidMessage: "This frame is no longer pixel art, so the stroke was not saved.",
+                    invalidMessage: "This sprite was replaced, so the stroke was not saved.",
                   })
                 }
               />

@@ -66,7 +66,8 @@ export default function PixelEditLayer({ pageId, grid, width, height, onCommit }
   const save = (cells: Map<number, string | null>) => {
     onCommit((html) => {
       const current = readPixelGrid(html);
-      if (!current) return null;
+      // Cells are counted along the grid they were drawn on.
+      if (current?.width !== grid.width || current.height !== grid.height) return null;
       for (const [index, color] of cells) current.cells[index] = color;
       return writePixelGrid(html, current);
     });

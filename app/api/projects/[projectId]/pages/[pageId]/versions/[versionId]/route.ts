@@ -71,7 +71,7 @@ export async function POST(_request: Request, context: RouteContext) {
     if (!page) {
       return NextResponse.json({ error: "Frame not found." }, { status: 404 });
     }
-    return NextResponse.json({ html: page.htmlContent });
+    return NextResponse.json({ html: page.htmlContent, deviceType: page.deviceType });
   } catch (error) {
     logger.error("projects_page_version_restore_failed", { error });
     return NextResponse.json({ error: "Failed to restore the version." }, { status: 500 });

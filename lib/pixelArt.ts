@@ -105,14 +105,18 @@ export const writePixelGrid = (html: string, grid: PixelGrid) => {
 
 /**
  * Applies the change from `before` to `after` to `current`, cell by cell, so
- * two people drawing on one sprite both keep their pixels. Null when any of the
+ * two people drawing on one sprite both keep their pixels. Where both drew, the
+ * change wins, or with `keepNewer` what is there now. Null when any of the
  * three is not a sprite of the same size.
  */
-export const mergePixelEdit = (current: string, before: string, after: string) => {
+export const mergePixelEdit = (current: string, before: string, after: string, { keepNewer = false } = {}) => {
   const [grid, from, to] = [current, before, after].map(readPixelGrid);
   if (!grid || !from || !to || from.width !== to.width || from.height !== to.height) return null;
   if (grid.width !== to.width || grid.height !== to.height) return null;
-  const cells = grid.cells.map((color, index) => (from.cells[index] === to.cells[index] ? color : to.cells[index]));
+  const cells = grid.cells.map((color, index) => {
+    const isChanged = from.cells[index] !== to.cells[index];
+    return isChanged && !(keepNewer && color !== from.cells[index]) ? to.cells[index] : color;
+  });
   return writePixelGrid(current, { ...grid, cells });
 };
 
@@ -199,14 +203,18 @@ export const drawPixelRows = (
     }
   }
   const grid = { ...base, cells };
-  return listPixelColors(grid).length > MAX_PIXEL_COLORS
+  // Two people drawing at once can take a sprite past the limit. It can still be
+  // drawn on, as long as it gains no colors.
+  return listPixelColors(grid).length > Math.max(MAX_PIXEL_COLORS, listPixelColors(base).length)
     ? { ok: false, error: `A sprite can have at most ${MAX_PIXEL_COLORS} colors.` }
     : { ok: true, grid };
 };
 
 /** The sprite as the palette and rows `drawPixelRows` takes. */
 export const pixelGridToRows = (grid: PixelGrid) => {
-  const keyByColor = new Map(listPixelColors(grid).map((color, index) => [color, COLOR_KEYS[index]]));
+  // A sprite past the color limit goes on into accented letters.
+  const keyOf = (index: number) => COLOR_KEYS[index] ?? String.fromCodePoint(0x100 + index);
+  const keyByColor = new Map(listPixelColors(grid).map((color, index) => [color, keyOf(index)]));
   return {
     palette: Object.fromEntries([...keyByColor].map(([color, key]) => [key, color])),
     rows: Array.from({ length: grid.height }, (_, y) =>

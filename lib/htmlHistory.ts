@@ -8,8 +8,11 @@
  * another page undoes on both pages at once. An entry only applies while each
  * page still holds the HTML the edit left. If an agent, a run, or a failed
  * save changed one since, the history no longer describes it, so it is
- * cleared rather than written over newer work.
+ * cleared rather than written over newer work. A sprite is the exception: an
+ * agent often draws on one the user is drawing on, so a step takes back the
+ * edit's own pixels and leaves the ones drawn since.
  */
+import { mergePixelEdit } from "@/lib/pixelArt";
 
 export interface PageHtmlChange {
   pageId: string;
@@ -40,19 +43,20 @@ export const createHtmlHistory = () => {
     const [from, to] = direction === "undo" ? [undo, redo] : [redo, undo];
     const entry = from.pop();
     if (!entry) return null;
-    const isCurrent = entry.every(
-      (change) => read(change.pageId) === (direction === "undo" ? change.after : change.before),
-    );
-    if (!isCurrent) {
+    const steps = entry.flatMap(({ pageId, before, after }) => {
+      const [left, wanted] = direction === "undo" ? [after, before] : [before, after];
+      const current = read(pageId);
+      const html =
+        current === left ? wanted : mergePixelEdit(current ?? "", left, wanted, { keepNewer: true });
+      return html === null ? [] : [{ pageId, html }];
+    });
+    if (steps.length < entry.length) {
       undo.length = 0;
       redo.length = 0;
       return "stale" as const;
     }
     to.push(entry);
-    return entry.map((change) => ({
-      pageId: change.pageId,
-      html: direction === "undo" ? change.before : change.after,
-    }));
+    return steps;
   };
 
   return { record, step };

@@ -112,6 +112,23 @@ describe("drawPixelRows", () => {
   });
 });
 
+describe("a sprite past the color limit", () => {
+  // What a merge of two people's last allowed colors leaves.
+  const grid = createPixelGrid(16, 16);
+  grid.cells = grid.cells.map((_, index) => `#0000${(index % (MAX_PIXEL_COLORS + 2)).toString(16).padStart(2, "0")}`);
+
+  it("still reads and draws back whole", () => {
+    const { palette: colors, rows } = pixelGridToRows(grid);
+    expect(rows.every((row) => [...row].length === 16)).toBe(true);
+    const drawing = drawPixelRows(grid, { rows, palette: colors });
+    expect(drawing.ok && drawing.grid.cells).toEqual(grid.cells);
+  });
+
+  it("takes no more colors", () => {
+    expect(drawPixelRows(grid, { rows: ["n"], palette: { n: "#ffffff" }, x: 15, y: 15 }).ok).toBe(false);
+  });
+});
+
 describe("editing", () => {
   it("joins two points of a fast stroke", () => {
     expect(lineCells({ x: 0, y: 0 }, { x: 3, y: 1 })).toEqual([
