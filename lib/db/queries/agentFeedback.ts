@@ -49,13 +49,16 @@ export const getCommentAuthor = async (projectId: string, commentId: string) => 
 export const resolveSentComment = async (projectId: string, commentId: string) => {
   try {
     return await getDb().transaction(async (tx) => {
+      // The comment first, as deleting one does, or the two could deadlock.
+      const comment = and(eq(projectComments.id, commentId), eq(projectComments.projectId, projectId));
+      await tx.select({ id: projectComments.id }).from(projectComments).where(comment).for("update");
       const [send] = await tx
         .select({ commentId: projectCommentSends.commentId })
         .from(projectCommentSends)
         .where(and(eq(projectCommentSends.commentId, commentId), eq(projectCommentSends.projectId, projectId)))
         .for("update");
       if (!send) return false;
-      await tx.update(projectComments).set({ resolvedAt: new Date() }).where(eq(projectComments.id, commentId));
+      await tx.update(projectComments).set({ resolvedAt: new Date() }).where(comment);
       return true;
     });
   } catch (error) {
