@@ -844,7 +844,6 @@ const waitForFeedback: ToolHandler = async (userId, args, _origin, request) => {
       return succeed("This wait was cancelled. If the user still wants you to wait, call wait_for_feedback again.");
     }
     if (result) {
-      await endAgentWait(project.id, waitId, { quietWaits: 0, listeningUntil: null });
       return succeed(
         `The user sent ${result.comments.length} comment(s) on "${project.title}". For each one, read what it points at, make ` +
           "the change, and call resolve_comment. Leave one open if you could not do it, and tell the user why. Then call " +

@@ -9,7 +9,7 @@
  * only here, never on the session-authenticated profile routes.
  */
 import { after } from "next/server";
-import { WAIT_TOOL_NAME } from "@/lib/agentFeedback";
+import { retryCancel, WAIT_TOOL_NAME } from "@/lib/agentFeedback";
 import { editorLinkOrigin } from "@/lib/appUrl";
 import { authenticateAgentRequest } from "@/lib/auth/apiToken";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
@@ -90,9 +90,12 @@ export async function POST(request: Request) {
       // A client that cancels a call can leave the request open, so this is the
       // only word that nobody reads its answer. Waits are the one long call.
       if (method === "notifications/cancelled") {
-        await cancelAgentWait(user.id, requestIdKey(params.requestId)).catch((error: unknown) => {
-          if (!isMissingRelationError(error)) logger.error("mcp.cancel_failed", { error });
-        });
+        const cancel = () =>
+          cancelAgentWait(user.id, requestIdKey(params.requestId)).catch((error: unknown) => {
+            if (!isMissingRelationError(error)) logger.error("mcp.cancel_failed", { error });
+            return true;
+          });
+        if (!(await cancel())) after(() => retryCancel(cancel));
       }
       return new Response(null, { status: 202 });
     }

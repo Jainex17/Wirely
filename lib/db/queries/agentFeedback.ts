@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull } from "drizzle-orm";
 import type { WaitState } from "@/lib/agentFeedback";
 import { getDb } from "@/lib/db/client";
 import { isMissingRelationError } from "@/lib/db/missingRelation";
@@ -74,8 +74,8 @@ export type TakeResult =
  * Hands every comment sent and not yet taken to the wait `waitId`, or null when
  * there is none. A client that cancels a call can leave its request open, so a
  * wait takes nothing once it is not the current one. The row lock holds a cancel
- * or a newer wait off until this is done. Reading the comments is part of the
- * transaction, so a failure leaves them queued.
+ * or a newer wait off until this is done. Taking comments ends the wait, in the
+ * same transaction as reading them, so a failure leaves them queued.
  */
 export const takeSentComments = async (projectId: string, waitId: string): Promise<TakeResult | null> =>
   getDb().transaction(async (tx) => {
@@ -86,9 +86,10 @@ export const takeSentComments = async (projectId: string, waitId: string): Promi
       .for("update");
     if (current?.waitId !== waitId) return current?.waitId ? { kind: "replaced" } : { kind: "cancelled" };
 
+    const at = new Date();
     const taken = await tx
       .update(projectCommentSends)
-      .set({ deliveredAt: new Date() })
+      .set({ deliveredAt: at })
       .from(projectComments)
       .where(
         and(
@@ -100,6 +101,12 @@ export const takeSentComments = async (projectId: string, waitId: string): Promi
       )
       .returning({ commentId: projectCommentSends.commentId });
     if (taken.length === 0) return null;
+    // Keeps the request id and the time, which is how a late cancel finds what
+    // this handed over.
+    await tx
+      .update(projectAgentWaits)
+      .set({ waitId: null, listeningUntil: null, quietWaits: 0, updatedAt: at })
+      .where(eq(projectAgentWaits.projectId, projectId));
     const ids = new Set(taken.map((row) => row.commentId));
     const comments = await listProjectCommentsWithPages(projectId, tx);
     return { kind: "comments", comments: comments.filter((comment) => ids.has(comment.id)) };
@@ -137,21 +144,41 @@ export const endAgentWait = async (
     .where(and(eq(projectAgentWaits.projectId, projectId), eq(projectAgentWaits.waitId, waitId)));
 };
 
+/** A client cancels only a call it still waits on, so a cancel this long after the answer is about another call. */
+const CROSSED_CANCEL_MS = 10_000;
+
 /**
- * Ends the user's wait a client cancelled. Two of the user's agents can use the
- * same request id. The other one's wait then ends too, and is told to call again.
+ * Ends the user's wait a client cancelled. When the wait answered with comments
+ * while the cancel was on its way, nobody read them, so they are queued again.
+ * False when there is no such wait, or not yet.
+ *
+ * Two of the user's agents can use the same request id. The other one's wait
+ * then ends too, and is told to call again.
  */
 export const cancelAgentWait = async (userId: string, requestId: string) => {
   const db = getDb();
-  await db
+  const isTheirs = and(
+    eq(projectAgentWaits.requestId, requestId),
+    inArray(projectAgentWaits.projectId, db.select({ id: projects.id }).from(projects).where(eq(projects.userId, userId))),
+  );
+  const ended = await db
     .update(projectAgentWaits)
     .set({ waitId: null, requestId: null, listeningUntil: null, updatedAt: new Date() })
-    .where(
-      and(
-        eq(projectAgentWaits.requestId, requestId),
-        inArray(projectAgentWaits.projectId, db.select({ id: projects.id }).from(projects).where(eq(projects.userId, userId))),
-      ),
-    );
+    .where(and(isTheirs, isNotNull(projectAgentWaits.waitId)))
+    .returning({ projectId: projectAgentWaits.projectId });
+  if (ended.length > 0) return true;
+
+  const crossed = await db
+    .select({ projectId: projectAgentWaits.projectId, at: projectAgentWaits.updatedAt })
+    .from(projectAgentWaits)
+    .where(and(isTheirs, gt(projectAgentWaits.updatedAt, new Date(Date.now() - CROSSED_CANCEL_MS))));
+  for (const { projectId, at } of crossed) {
+    await db
+      .update(projectCommentSends)
+      .set({ deliveredAt: null })
+      .where(and(eq(projectCommentSends.projectId, projectId), eq(projectCommentSends.deliveredAt, at)));
+  }
+  return crossed.length > 0;
 };
 
 /** Forgets that an agent took a comment, for one reopened after the agent resolved it. */

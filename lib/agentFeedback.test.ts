@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { beginWait, holdForResult, MAX_QUIET_WAITS } from "@/lib/agentFeedback";
+import { beginWait, holdForResult, MAX_QUIET_WAITS, retryCancel } from "@/lib/agentFeedback";
 
 const now = new Date("2026-12-25T10:00:00Z");
 const ago = (seconds: number, quietWaits: number) => ({
@@ -45,4 +45,11 @@ describe("holdForResult", () => {
     expect(await held).toBeNull();
     expect(taken).toBe(1);
   });
+});
+
+it("keeps looking for a call its cancel overtook, and gives up on one that is not there", async () => {
+  let tries = 0;
+  expect(await retryCancel(async () => ++tries === 2, [1, 1, 1])).toBe(true);
+  expect(tries).toBe(2);
+  expect(await retryCancel(async () => false, [1, 1])).toBe(false);
 });

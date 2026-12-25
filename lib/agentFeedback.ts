@@ -69,6 +69,18 @@ export const holdForResult = async <Result>(
   return null;
 };
 
+// A cancel can overtake the call it names, on another server or a cold start.
+const CANCEL_RETRY_MS = [400, 1_000, 2_000, 3_000];
+
+/** Tries `cancel` again until it finds the call, for a few seconds. Most cancels are of other tools and never do. */
+export const retryCancel = async (cancel: () => Promise<boolean>, delays = CANCEL_RETRY_MS) => {
+  for (const delay of delays) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (await cancel()) return true;
+  }
+  return false;
+};
+
 /** What the user pastes into their agent so it starts to listen. */
 export const buildListenPrompt = (editorUrl: string) =>
   `Wait for my feedback on ${editorUrl} in Wirely. Call ${WAIT_TOOL_NAME}, make each change I send, ` +

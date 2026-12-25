@@ -66,25 +66,37 @@ export const announceSent = (projectId: string) => {
   });
 };
 
-/** Sends a comment to the owner's agent, or takes back one it has not taken. */
+// Comments with a send in progress. The pin's card and the panel's both have
+// the button, so the guard is on the comment and not on either.
+const sending = new Set<string>();
+// A double click's second press lands on the button the first one just changed.
+const SEND_SETTLE_MS = 400;
+
+/** Sends a comment to the owner's agent, or takes back one it has not taken. Does nothing while the last press runs. */
 export const sendCommentToAgent = async (projectId: string, comment: ProjectComment, send: boolean) => {
-  const response = await fetch(`/api/projects/${projectId}/comments/${comment.id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sendToAgent: send }),
-  }).catch(() => null);
-  // Too late to take back: the agent took it a moment ago.
-  const isTaken = !send && response?.status === 409;
-  if (!response?.ok && !isTaken) {
-    const payload = (await response?.json().catch(() => null)) as { error?: string } | null;
-    toast.error(payload?.error ?? "Could not send the comment.");
-    return;
+  if (sending.has(comment.id)) return;
+  sending.add(comment.id);
+  try {
+    const response = await fetch(`/api/projects/${projectId}/comments/${comment.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sendToAgent: send }),
+    }).catch(() => null);
+    // Too late to take back: the agent took it a moment ago.
+    const isTaken = !send && response?.status === 409;
+    if (!response?.ok && !isTaken) {
+      const payload = (await response?.json().catch(() => null)) as { error?: string } | null;
+      toast.error(payload?.error ?? "Could not send the comment.");
+      return;
+    }
+    const { comments, setComments } = useEditorStore.getState();
+    const agent = isTaken ? "delivered" : send ? "queued" : null;
+    setComments(comments.map((candidate) => (candidate.id === comment.id ? { ...candidate, agent } : candidate)));
+    if (isTaken) toast.info("Your agent already has this comment.");
+    else if (send) announceSent(projectId);
+  } finally {
+    setTimeout(() => sending.delete(comment.id), SEND_SETTLE_MS);
   }
-  const { comments, setComments } = useEditorStore.getState();
-  const agent = isTaken ? "delivered" : send ? "queued" : null;
-  setComments(comments.map((candidate) => (candidate.id === comment.id ? { ...candidate, agent } : candidate)));
-  if (isTaken) toast.info("Your agent already has this comment.");
-  else if (send) announceSent(projectId);
 };
 
 /** Whether an agent is waiting for the user's comments, and the way to start one. */
