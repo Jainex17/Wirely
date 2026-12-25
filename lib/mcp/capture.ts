@@ -29,7 +29,7 @@ import { isUuid } from "@/lib/projectComments";
 import { inlineAssets } from "@/lib/projectAssets";
 import { createProjectGrant, verifyProjectGrant } from "@/lib/security/projectGrant";
 import { readCurrentMasterSecret } from "@/lib/security/userApiKeyCrypto";
-import { PAGE_HTML_MAX_CHARS } from "@/lib/types";
+import { isScreenDevice, PAGE_HTML_MAX_CHARS } from "@/lib/types";
 
 const CAPTURE_PURPOSE = "wirely-capture-upload-key";
 /** Long enough to fix the code and capture again without asking for a new link. */
@@ -197,8 +197,8 @@ export const storeCapture = async ({
   if (comparePageId && !design) {
     throw new CaptureError("The --compare page is not in this project. Use list_pages for valid ids.", 404);
   }
-  if (design?.deviceType === "vector") {
-    throw new CaptureError("A vector artboard cannot be checked against a page. Compare a desktop or mobile page.", 422);
+  if (design && !isScreenDevice(design.deviceType)) {
+    throw new CaptureError(`A ${design.deviceType} page cannot be checked against a screen. Compare a desktop or mobile page.`, 422);
   }
 
   const sanitized = sanitizeIframeHtml(html);

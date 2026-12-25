@@ -1,6 +1,6 @@
 /**
  * Vector pages. A page with `deviceType: "vector"` is one SVG artboard of any
- * size: an icon, a logo, an illustration, a social card. Its frame on the
+ * size: an icon, a logo, an illustration, a sprite. Its frame on the
  * canvas takes the artboard's own size instead of a device width.
  *
  * The artboard is the <svg> carrying `data-wirely-artboard`. `prepareArtboardHtml`
@@ -108,17 +108,18 @@ export const getArtboardMatrix = (html: string): Matrix => {
 };
 
 /** Where the artboard element sits, counting nested <svg>s so an inner one does not end it. */
-const findArtboardSpan = (html: string) => {
+export const findArtboardSpan = (html: string) => {
   const open = ARTBOARD_TAG.exec(html);
   if (!open) return null;
   const pattern = /<(\/?)svg\b(?:"[^"]*"|'[^']*'|[^'">])*?(\/?)>/gi;
-  pattern.lastIndex = open.index + open[0].length;
+  const openEnd = open.index + open[0].length;
+  pattern.lastIndex = openEnd;
   let depth = 1;
   for (let match = pattern.exec(html); match; match = pattern.exec(html)) {
     if (match[2]) continue;
     depth += match[1] ? -1 : 1;
     if (depth === 0) {
-      return { start: open.index, closeStart: match.index, end: match.index + match[0].length };
+      return { start: open.index, openEnd, closeStart: match.index, end: match.index + match[0].length };
     }
   }
   return null;

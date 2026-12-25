@@ -71,6 +71,7 @@ import {
 import { getRequestSessionUser } from "@/lib/auth/session";
 import { createRateLimiter, getClientIp, withRateLimitHeaders } from "@/lib/rate-limit";
 import { isUserApiKeyCryptoError } from "@/lib/security/userApiKeyCrypto";
+import { isScreenDevice } from "@/lib/types";
 import { selectWireStylePreset } from "@/lib/wirePrompt";
 import {
   ensurePlannedStockImageSlots,
@@ -1032,6 +1033,18 @@ export async function POST(request: Request, context: RouteContext) {
       page,
     ): page is NonNullable<(typeof resolvedTargetPagesRaw)[number]> => page !== null,
   );
+
+  // A run gives every page it writes a screen's size, which would undo a sprite,
+  // an artboard, or a social post.
+  const artwork = resolvedTargetPages.find((page) => !isScreenDevice(page.deviceType));
+  if (artwork) {
+    return applyRateHeaders(
+      Response.json(
+        { error: `"${artwork.title}" is artwork, not a screen. Ask your connected agent to change it, or pick a screen.` },
+        { status: 400 },
+      ),
+    );
+  }
 
   if (
     requestedTargetPageIds.length > 0 &&

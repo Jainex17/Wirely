@@ -1,3 +1,4 @@
+import { readGraphicSize } from "@/lib/graphicFrame";
 import type { InsertKind } from "@/lib/pageTree";
 import { readArtboardSize } from "@/lib/vectorArtboard";
 
@@ -88,13 +89,14 @@ export const resolvePageFrameDevice = (
 
 /**
  * The frame a page draws in on the canvas. Screens take their device's size;
- * a vector page takes its artboard's.
+ * a vector page takes its artboard's, and a graphic its own.
  */
 export const getPageFrameSize = (
   page: { deviceType?: string | null; iframeHtml?: string | null },
   fallbackDevice: PageFrameDevice,
 ) => {
   if (page.deviceType === "vector") return readArtboardSize(page.iframeHtml ?? "");
+  if (page.deviceType === "graphic") return readGraphicSize(page.iframeHtml ?? "");
   const device = resolvePageFrameDevice(page.deviceType, fallbackDevice);
   return { width: PAGE_DEVICE_WIDTHS[device], height: PAGE_DEVICE_HEIGHTS[device] };
 };

@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Copy,
   Frame,
+  Image as ImageIcon,
   Monitor,
   PenTool,
   Search,
@@ -28,7 +29,13 @@ import { useEditorStore } from "@/store/useEditorStore";
 
 const PAGE_DRAG_TYPE = "application/x-wirely-page";
 
-const DEVICE_LABELS = { desktop: "Desktop frame", mobile: "Mobile frame", vector: "Vector frame" } as const;
+const DEVICE_LABELS = {
+  desktop: "Desktop frame",
+  mobile: "Mobile frame",
+  vector: "Vector frame",
+  graphic: "Graphic",
+} as const;
+const DEVICE_ICONS = { desktop: Monitor, mobile: Smartphone, vector: PenTool, graphic: ImageIcon } as const;
 
 interface PagesPanelProps {
   projectId: string;
@@ -170,8 +177,7 @@ export default function PagesPanel({
     selectedPageIds.length > 0 ? selectedPageIds : focusedPageId ? [focusedPageId] : [];
 
   const renderPage = (page: (typeof pages)[number], depth: number) => {
-    const Icon =
-      page.deviceType === "mobile" ? Smartphone : page.deviceType === "vector" ? PenTool : Monitor;
+    const Icon = DEVICE_ICONS[page.deviceType ?? "desktop"];
     const isHighlighted = highlightedPageIds.includes(page.id);
     const isOpen = isPageOpen(page.id);
     return (

@@ -110,6 +110,7 @@ const MAX_PNG_BYTES = 2_500_000;
 
 export interface RenderedPng {
   base64: string;
+  mimeType: "image/png" | "image/jpeg";
   /** False when the page was too tall and only the viewport was captured. */
   fullPage: boolean;
   /** Raw layout measurements, present only when lint was requested. */
@@ -298,6 +299,19 @@ const withBrowserRetry = async <T>(render: () => Promise<T>): Promise<T> => {
   }
 };
 
+/** The best JPEG of the viewport that fits in `maxBytes`. Fails with a reason when none does. */
+const screenshotJpeg = async (page: Page, maxBytes: number) => {
+  let jpeg = await page.screenshot({ type: "jpeg", quality: 92 });
+  for (const quality of [80, 60, 40, 20]) {
+    if (jpeg.byteLength <= maxBytes) break;
+    jpeg = await page.screenshot({ type: "jpeg", quality });
+  }
+  if (jpeg.byteLength > maxBytes) {
+    throw new ScreenshotUnavailableError("This graphic is too large and detailed to export. Make its width and height smaller.");
+  }
+  return jpeg;
+};
+
 const renderOnce = (
   html: string,
   deviceType: string,
@@ -305,14 +319,22 @@ const renderOnce = (
   scale: number,
 ): Promise<RenderedPng> =>
   withLoadedPage(html, deviceType, scale, async (page) => {
-    let png = await page.screenshot({ type: "png", fullPage: true });
+    const isGraphic = deviceType === "graphic";
+    let png = await page.screenshot({ type: "png", fullPage: !isGraphic });
     let fullPage = true;
-    if (png.byteLength > MAX_PNG_BYTES * scale * scale) {
+    let mimeType: RenderedPng["mimeType"] = "image/png";
+    const maxBytes = MAX_PNG_BYTES * scale * scale;
+    if (png.byteLength > maxBytes && isGraphic) {
+      // Its frame is all there is to capture, so cropping saves nothing. A photo
+      // makes it this large, and a photo is what JPEG is for.
+      png = await screenshotJpeg(page, maxBytes);
+      mimeType = "image/jpeg";
+    } else if (png.byteLength > maxBytes) {
       png = await page.screenshot({ type: "png", fullPage: false });
       fullPage = false;
     }
     const lintData = lint ? await page.evaluate(collectVisualLintData) : undefined;
-    return { base64: Buffer.from(png).toString("base64"), fullPage, lint: lintData };
+    return { base64: Buffer.from(png).toString("base64"), mimeType, fullPage, lint: lintData };
   });
 
 /** Screenshots the page HTML at its device's frame size. */
@@ -323,6 +345,10 @@ export const renderPagePng = (
   /** Device pixel ratio, for a sharper export. The byte cap grows with it. */
   scale = 1,
 ): Promise<RenderedPng> => withBrowserRetry(() => renderOnce(html, deviceType, lint, scale));
+
+/** Screenshots a graphic as a JPEG, for a photo too large to export as a PNG. */
+export const renderPageJpeg = (html: string, deviceType: string, maxBytes: number): Promise<Uint8Array> =>
+  withBrowserRetry(() => withLoadedPage(html, deviceType, 1, (page) => screenshotJpeg(page, maxBytes)));
 
 /** A build check compares at most this much of a page's height, in CSS px. */
 export const MAX_CHECK_HEIGHT_PX = 8_000;
@@ -359,11 +385,12 @@ export const renderPagePdf = (html: string, deviceType: string): Promise<Uint8Ar
   withBrowserRetry(() =>
     withLoadedPage(html, deviceType, 1, async (page) => {
       await page.emulateMediaType("screen");
-      const { width } = getPageFrameSize({ deviceType, iframeHtml: html }, "desktop");
-      const height = Math.max(
-        1,
-        await page.evaluate(() => document.documentElement.scrollHeight),
-      );
+      const frame = getPageFrameSize({ deviceType, iframeHtml: html }, "desktop");
+      const { width } = frame;
+      const height =
+        deviceType === "graphic"
+          ? frame.height
+          : Math.max(1, await page.evaluate(() => document.documentElement.scrollHeight));
       const fitsOnePage = height <= MAX_PDF_HEIGHT_PX;
       return page.pdf({
         width: `${width}px`,

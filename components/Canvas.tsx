@@ -10,6 +10,7 @@ import {
   stopCameraGlide,
   useEditorStore,
 } from "@/store/useEditorStore";
+import PixelToolbar from "@/components/PixelToolbar";
 import CanvasToolbar from "./CanvasToolbar";
 import CanvasCommentPins from "./CanvasCommentPins";
 import PageRenderer from "./PageRenderer";
@@ -70,18 +71,18 @@ const DEVICE_FRAMES = Object.fromEntries(
   ]),
 ) as Record<keyof typeof DEVICE_LABELS, { width: number; height: number; label: string }>;
 
-// Vector frames take their artboard's size. Cached by size for the same
+// Vector and graphic frames have a size of their own. Cached by size for the same
 // reason as DEVICE_FRAMES: a stable prop keeps the memoized frame still.
-const VECTOR_FRAMES = new Map<string, { width: number; height: number; label: string }>();
+const SIZED_FRAMES = new Map<string, { width: number; height: number; label: string }>();
 
 const getCanvasFrame = (page: PageRecord, activeDevice: PageFrameDevice) => {
-  if (page.deviceType !== "vector") {
+  if (page.deviceType !== "vector" && page.deviceType !== "graphic") {
     return DEVICE_FRAMES[resolvePageFrameDevice(page.deviceType, activeDevice)];
   }
   const { width, height } = getPageFrameSize(page, activeDevice);
   const key = `${width}x${height}`;
-  const frame = VECTOR_FRAMES.get(key) ?? { width, height, label: "Vector" };
-  VECTOR_FRAMES.set(key, frame);
+  const frame = SIZED_FRAMES.get(key) ?? { width, height, label: page.deviceType === "graphic" ? "Graphic" : "Vector" };
+  SIZED_FRAMES.set(key, frame);
   return frame;
 };
 
@@ -1352,6 +1353,9 @@ export default function Canvas({
         </div>
       </div>
 
+      {activeTool === "pen" ? (
+        <PixelToolbar html={allPages.find((page) => page.id === focusedPageId)?.iframeHtml ?? ""} />
+      ) : null}
       <CanvasToolbar activeTool={activeTool} onToolChange={onToolChange} />
     </div>
   );

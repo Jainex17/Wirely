@@ -65,7 +65,7 @@ export default memo(function CanvasToolbar({ activeTool, onToolChange }: CanvasT
       </ToolButton>
       <ToolButton
         label="Pen (P)"
-        detail="Draw a vector path on a frame"
+        detail="Draw a vector path on a frame, or pixels on pixel art"
         isActive={activeTool === "pen"}
         onClick={() => onToolChange("pen")}
       >

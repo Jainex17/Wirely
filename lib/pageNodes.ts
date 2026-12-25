@@ -54,9 +54,10 @@ const VOID_TAGS = new Set([
 
 // An SVG icon is one element to the user. Stamping its paths would bloat the
 // page and let a click pick a path instead of the icon. A vector page's
-// artboard is the exception: its paths are what the user edits.
+// artboard is the exception: its paths are what the user edits. A sprite is not
+// one: its paths are colors, and moving one would break its pixel grid.
 export const OPAQUE_TAGS = new Set(["svg"]);
-export const ARTBOARD_MARKER = /\sdata-wirely-artboard\b/i;
+export const ARTBOARD_MARKER = /^(?![\s\S]*\sdata-wirely-pixels\b)[\s\S]*\sdata-wirely-artboard\b/i;
 
 // Quote-aware, so a ">" inside an attribute value does not end the tag.
 const TAG_PATTERN = /<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^'">])*)>|<!--[\s\S]*?-->/g;

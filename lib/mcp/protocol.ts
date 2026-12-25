@@ -10,8 +10,13 @@
  * handlers and `app/api/mcp/route.ts` holds the transport.
  */
 
+import { GRAPHIC_PRESETS, MAX_GRAPHIC_SIDE, MIN_GRAPHIC_SIDE } from "@/lib/graphicFrame";
 import { PAPER_SHADERS_MODULE_URL } from "@/lib/iframeSecurity";
+import { MAX_GRID_SIDE, MAX_PIXEL_COLORS, MIN_GRID_SIDE } from "@/lib/pixelArt";
 import { PAGE_ACTIONS, PAGE_TRANSITIONS } from "@/lib/prototypeFlow";
+import { PAGE_DEVICE_TYPES } from "@/lib/types";
+
+const GRAPHIC_SIZES = GRAPHIC_PRESETS.map(({ name, width, height }) => `${name} ${width}x${height}`).join(", ");
 
 export const MCP_SERVER_NAME = "wirely";
 export const MCP_SERVER_VERSION = "1.0.0";
@@ -71,7 +76,16 @@ export const MCP_INSTRUCTIONS = [
     "icon's top meets the top of the capitals. Set the gap under the heading with a margin.",
   "Keep all content visible without JavaScript. The canvas shows pages with scripts off, so " +
     "never hide content until a script or IntersectionObserver reveals it.",
-  "For an icon, logo, illustration, social card, or any artwork that is not a screen, send " +
+  "For a social post, story, link card, thumbnail, ad, or poster, call add_page with html and the " +
+    `image's width and height. Common sizes: ${GRAPHIC_SIZES}. The page is that exact size and cuts ` +
+    "off what runs over, so fill the frame: set the root to width and height 100%, keep text at least " +
+    "80px from the edges, and size type to be read on a phone (titles 72px and up on a 1080px post). " +
+    "For the same post in another size, copy it with copyFromPageId and the new width and height, " +
+    "then fix the layout. For a carousel, add one page per slide.",
+  "For pixel art, a sprite, or a game icon, call draw_pixel_art, never an SVG of rects. Plan the " +
+    "outline first, keep to a small palette with a dark, middle, and light tone per material, and " +
+    "light it from one side. Then look at it with get_page_png and fix parts with x and y.",
+  "For an icon, logo, illustration, or other scalable artwork that is not a screen, send " +
     "one SVG file as the html of add_page: an <svg> root with xmlns, a viewBox, and width and " +
     "height in px for the artboard size. It becomes a vector page the user can edit with the " +
     "pen tool. Draw it like an illustrator: build back to front in named <g> groups " +
@@ -239,6 +253,21 @@ const idProperty = (description: string) => ({ type: "string", description });
 const PROJECT_ID = idProperty("A project id from list_projects or create_project.");
 const PAGE_ID = idProperty("A page id from list_pages, add_page, or create_project.");
 
+const graphicSizeProperties = {
+  width: {
+    type: "integer",
+    minimum: MIN_GRAPHIC_SIDE,
+    maximum: MAX_GRAPHIC_SIDE,
+    description: `Only for a social post or other fixed-size graphic, with height, in px: ${GRAPHIC_SIZES}.`,
+  },
+  height: {
+    type: "integer",
+    minimum: MIN_GRAPHIC_SIDE,
+    maximum: MAX_GRAPHIC_SIDE,
+    description: "Goes with width.",
+  },
+};
+
 const htmlDescription =
   "One complete, self-contained HTML document. For Tailwind utility classes to " +
   'render, include <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4">' +
@@ -382,11 +411,13 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
         deviceType: {
           type: "string",
-          enum: ["desktop", "mobile", "vector"],
+          enum: [...PAGE_DEVICE_TYPES],
           description:
             "Defaults to desktop. Mobile frames render at 375px. Vector is an SVG artboard " +
-            "framed at the SVG's own width and height, and is picked for you when html is an SVG file.",
+            "framed at the SVG's own width and height, and is picked for you when html is an SVG file. " +
+            "Graphic is a page of the width and height you send, and is picked for you when you send them.",
         },
+        ...graphicSizeProperties,
       },
       required: ["projectId", "title"],
       additionalProperties: false,
@@ -395,7 +426,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
   {
     name: "update_page",
     description:
-      "Replace a page's whole HTML, rename it, or change its device type. For a change to " +
+      "Replace a page's whole HTML, rename it, or change its device type or graphic size. For a change to " +
       "part of a page, patch_page costs far less. HTML follows the add_page rules.",
     inputSchema: {
       type: "object",
@@ -404,8 +435,59 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         pageId: PAGE_ID,
         title: { type: "string", description: "New screen name." },
         html: { type: "string", description: "The new page document." },
-        deviceType: { type: "string", enum: ["desktop", "mobile", "vector"] },
+        deviceType: { type: "string", enum: [...PAGE_DEVICE_TYPES] },
+        ...graphicSizeProperties,
       },
+      required: ["projectId", "pageId"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "draw_pixel_art",
+    description:
+      "Draw pixel art as text, one character per pixel. Without pageId it makes a new sprite the size " +
+      `of rows, ${MIN_GRID_SIDE} to ${MAX_GRID_SIDE} pixels a side; 16, 32, and 64 are usual. With pageId ` +
+      "it draws rows onto that sprite with their top left at x and y, so to fix an eye, send only the " +
+      "eye. The user can draw on the same sprite by hand.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: PROJECT_ID,
+        pageId: { ...PAGE_ID, description: "A sprite to draw on. Omit to make a new one." },
+        title: { type: "string", description: "The sprite's name." },
+        tab: { type: "string", description: "Tab for a new sprite, by name, as in add_page." },
+        palette: {
+          type: "object",
+          description:
+            `One character to a hex color, like { "k": "#1a1c2c", "r": "#b13e53" }. At most ${MAX_PIXEL_COLORS} ` +
+            'colors on a sprite. "." and a space are taken.',
+          additionalProperties: { type: "string" },
+        },
+        rows: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: MAX_GRID_SIDE,
+          description:
+            'Rows from top to bottom, all the same length. "." is transparent and erases what was there. ' +
+            "A space leaves the pixel as it is.",
+        },
+        x: { type: "integer", minimum: 0, description: "With pageId: the column rows start at. Defaults to 0." },
+        y: { type: "integer", minimum: 0, description: "With pageId: the row rows start at. Defaults to 0." },
+      },
+      required: ["projectId", "palette", "rows"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_pixel_art",
+    description:
+      "Return a sprite as the palette and rows draw_pixel_art takes. Call it before changing a sprite " +
+      "you did not just draw, since the user may have drawn on it. Each call names the colors again, so " +
+      "use the palette that came with the rows.",
+    inputSchema: {
+      type: "object",
+      properties: { projectId: PROJECT_ID, pageId: PAGE_ID },
       required: ["projectId", "pageId"],
       additionalProperties: false,
     },
@@ -548,7 +630,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
       "reviewers through the review link. A comment with a nodeId is about that one element: " +
       "pass it to get_page to read its exact source. Each has the page, author, text, and pin " +
       "position in page pixels at the page's design " +
-      "width (desktop 1440, mobile 375, vector the artboard's width), so call get_page_png to see what a pin points at. " +
+      "width (desktop 1440, mobile 375, vector and graphic their own width), so call get_page_png to see what a pin points at. " +
       "Use it when the user asks you to address feedback. Returns open comments unless " +
       "includeResolved is true. fromReviewer is true when someone the user invited wrote the comment, " +
       "and canResolve is false when it must stay open until the user says otherwise.",

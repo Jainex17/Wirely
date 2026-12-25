@@ -88,6 +88,10 @@ are on the [setup page](https://www.wirely.site/docs).
 - **Use your own images.** Upload images to the project's Assets folder, or ask your agent to
   upload one from your disk.
 - **Draw vector art.** The pen tool draws on any page and edits shapes on vector pages.
+- **Draw pixel art.** Start a sprite from the + menu, or ask your agent for one. You both draw on
+  the same grid, and it exports as a transparent PNG at its real size or as an SVG.
+- **Make social posts.** Pick a size from the + menu, or ask your agent for a post, story, link
+  card, or thumbnail. The frame is exactly that size, and exports as a PNG or JPG.
 - **Export.** Copy a page as an image, HTML, or SVG, or download it as a PNG at 2x or 3x or as a
   PDF.
 

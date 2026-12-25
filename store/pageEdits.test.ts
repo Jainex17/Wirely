@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { toast } from "@/components/ui/sonner";
 import { removeNode } from "@/lib/pageTree";
+import { createPixelGrid, pixelGridToHtml, readPixelGrid, writePixelGrid } from "@/lib/pixelArt";
 import {
   applyPartToAllCopies,
   commitPageEdit,
@@ -42,6 +43,75 @@ afterEach(() => {
 });
 
 const pageIds = () => useEditorStore.getState().pages.map((page) => page.id);
+
+/** Paints one cell, as the pixel pen saves it. */
+const paintCell = (index: number, color: string) => (html: string) => {
+  const grid = readPixelGrid(html);
+  if (!grid) return null;
+  grid.cells[index] = color;
+  return writePixelGrid(html, grid);
+};
+
+describe("drawing on a sprite", () => {
+  const blank = pixelGridToHtml(createPixelGrid(8, 8));
+
+  /** A server holding one sprite. It saves only onto the HTML it holds, and answers its first save last. */
+  const spriteServer = () => {
+    const server = { html: blank, saves: 0 };
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      if (init?.method !== "PATCH") return Response.json({ pages: [{ id: "page-1", htmlContent: server.html }] });
+      const [page] = (JSON.parse(String(init.body)) as { pages: Array<{ htmlContent: string; expectedHtmlContent: string }> }).pages;
+      server.saves += 1;
+      await new Promise((resolve) => setTimeout(resolve, server.saves === 1 ? 30 : 1));
+      if (page.expectedHtmlContent !== server.html) return new Response(null, { status: 409 });
+      server.html = page.htmlContent;
+      return Response.json({ success: true });
+    }) as typeof fetch;
+    return server;
+  };
+
+  const openSprite = () => {
+    resetStore();
+    useEditorStore.getState().setPageHtml("page-1", blank);
+  };
+
+  const settle = async () => {
+    while (useEditorStore.getState().pendingSaveCount > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  it("keeps every quick stroke, in order", async () => {
+    openSprite();
+    const server = spriteServer();
+    commitPageEdit("project", "page-1", paintCell(0, "#ff0000"));
+    commitPageEdit("project", "page-1", paintCell(1, "#00ff00"));
+    commitPageEdit("project", "page-1", paintCell(0, "#0000ff"));
+    await settle();
+    expect(readPixelGrid(server.html)!.cells.slice(0, 3)).toEqual(["#0000ff", "#00ff00", null]);
+  });
+
+  it("keeps what an agent drew since the editor last looked", async () => {
+    openSprite();
+    const server = spriteServer();
+    server.html = paintCell(63, "#abcdef")(blank)!;
+    commitPageEdit("project", "page-1", paintCell(0, "#ff0000"));
+    commitPageEdit("project", "page-1", paintCell(1, "#00ff00"));
+    await settle();
+    const { cells } = readPixelGrid(server.html)!;
+    expect([cells[0], cells[1], cells[63]]).toEqual(["#ff0000", "#00ff00", "#abcdef"]);
+    expect(useEditorStore.getState().pages[0].iframeHtml).toBe(server.html);
+  });
+
+  it("puts the stroke back when an agent replaced the sprite", async () => {
+    openSprite();
+    const server = spriteServer();
+    server.html = pixelGridToHtml(createPixelGrid(16, 16));
+    commitPageEdit("project", "page-1", paintCell(0, "#ff0000"));
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(readPixelGrid(server.html)!.width).toBe(16);
+    expect(readPixelGrid(useEditorStore.getState().pages[0].iframeHtml ?? "")!.cells[0]).toBeNull();
+  });
+});
 
 describe("createAssetPage", () => {
   it("creates the page with its image in a single request", async () => {

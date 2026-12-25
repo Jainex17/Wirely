@@ -91,6 +91,21 @@ export default function CanvasDocsPage() {
         kept until it waits again.
       </p>
 
+      <h2>Pixel art</h2>
+      <p>
+        Press + at the top right and pick a grid size, or ask your agent to draw a sprite. With
+        the pen (P) on a sprite you get a pencil, eraser, fill, and color picker. Your agent can
+        read what you drew and change parts of it. Right-click the frame to download it at its
+        real size with a transparent background.
+      </p>
+
+      <h2>Social posts</h2>
+      <p>
+        The + menu also has common sizes for posts, stories, link cards, and thumbnails. Ask your
+        agent for a post and it makes a frame of that exact size. Anything past the edge is cut
+        off, as it is in the image you post. Right-click the frame to download a PNG or JPG.
+      </p>
+
       <h2>Use your own images</h2>
       <p>
         Upload images to the project&apos;s Assets folder, or ask your agent to upload one from

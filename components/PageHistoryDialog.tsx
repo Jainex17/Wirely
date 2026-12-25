@@ -13,6 +13,7 @@ import {
 import { toast } from "@/components/ui/sonner";
 import { sanitizeIframeHtml } from "@/lib/iframeSecurity";
 import { cn } from "@/lib/utils";
+import { isPageDeviceType } from "@/lib/types";
 import { useEditorStore } from "@/store/useEditorStore";
 
 interface PageVersion {
@@ -51,6 +52,7 @@ export default function PageHistoryDialog({
   const [previewHtml, setPreviewHtml] = React.useState("");
   const [isRestoring, setIsRestoring] = React.useState(false);
   const setPageHtml = useEditorStore((state) => state.setPageHtml);
+  const setPageDeviceType = useEditorStore((state) => state.setPageDeviceType);
   const baseUrl = `/api/projects/${projectId}/pages/${pageId}/versions`;
 
   React.useEffect(() => {
@@ -98,11 +100,12 @@ export default function PageHistoryDialog({
     try {
       const response = await fetch(`${baseUrl}/${selectedId}`, { method: "POST" });
       const payload = (await response.json().catch(() => null)) as
-        | { html?: string; error?: string }
+        | { html?: string; deviceType?: string; error?: string }
         | null;
       if (!response.ok || payload?.html === undefined) {
         throw new Error(payload?.error || "Could not restore this version.");
       }
+      if (isPageDeviceType(payload.deviceType)) setPageDeviceType(pageId, payload.deviceType);
       setPageHtml(pageId, payload.html);
       toast.success("Version restored. The replaced design is saved in history.");
       onOpenChange(false);

@@ -123,6 +123,7 @@ describe("tool catalog", () => {
       "create_project",
       "delete_component",
       "delete_page",
+      "draw_pixel_art",
       "edit_element",
       "get_design_tokens",
       "get_memory",
@@ -130,6 +131,7 @@ describe("tool catalog", () => {
       "get_page_changes",
       "get_page_outline",
       "get_page_png",
+      "get_pixel_art",
       "get_selection",
       "import_url",
       "link_element",
@@ -191,7 +193,7 @@ describe("tool dispatch", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({
       type: "text",
-      text: expect.stringContaining("Provide html, title, or deviceType"),
+      text: expect.stringContaining("Provide html, title, deviceType, or width and height"),
     });
   });
 
@@ -320,13 +322,13 @@ describe("screenshot deploy config", () => {
 describe("html sanitizer boundary", () => {
   it("sanitizes before either write path persists", () => {
     const tools = read("lib/mcp/tools.ts");
-    // prepareHtml marks a vector artboard, then sanitizes, for both writes.
+    // prepareHtml marks the page for its type, then sanitizes, for both writes.
     expect(tools).toContain(
-      'sanitizeIframeHtml(deviceType === "vector" ? prepareArtboardHtml(html) : html)',
+      'sanitizeIframeHtml(markForType(html, deviceType, size))',
     );
-    const addSanitized = tools.indexOf("prepareHtml(sentHtml, deviceType)");
+    const addSanitized = tools.indexOf("prepareHtml(sentHtml, deviceType, size)");
     const created = tools.indexOf("createProjectPageForUser({", addSanitized);
-    const updateSanitized = tools.indexOf("prepareHtml(parsed.data.html, deviceType)");
+    const updateSanitized = tools.indexOf("prepareHtml(source, nextType, nextSize)");
     const updated = tools.indexOf("updateProjectPageForUser({", updateSanitized);
 
     expect(addSanitized).toBeGreaterThan(-1);
