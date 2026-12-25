@@ -1,6 +1,6 @@
 "use client";
 
-import { Trash2 } from "lucide-react";
+import { Bot, Trash2 } from "lucide-react";
 import { Check, RotateCcw } from "lucide";
 import MorphIcon from "@/components/MorphIcon";
 import { cn } from "@/lib/utils";
@@ -54,6 +54,7 @@ export function CommentCard({
   canResolve,
   onDelete,
   onToggleResolved,
+  onSendToAgent,
 }: {
   comment: ProjectComment;
   number: number;
@@ -61,6 +62,8 @@ export function CommentCard({
   canResolve: boolean;
   onDelete: () => void;
   onToggleResolved: () => void;
+  /** Sends the comment to the owner's agent, or takes back one it has not taken. Left out for reviewers. */
+  onSendToAgent?: (send: boolean) => void;
 }) {
   const isResolved = comment.resolvedAt !== null;
   return (
@@ -100,6 +103,24 @@ export function CommentCard({
         {timeFormat.format(new Date(comment.createdAt))}
         {isResolved ? " · Resolved" : ""}
       </p>
+      {onSendToAgent && !isResolved ? (
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          {comment.agent ? (
+            <span className="flex items-center gap-1">
+              <Bot className="h-3 w-3" />
+              {comment.agent === "queued" ? "Waiting for your agent" : "Your agent has it"}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => onSendToAgent(comment.agent !== "queued")}
+            className="-ml-1 flex items-center gap-1 rounded px-1 py-0.5 font-medium text-foreground hover:bg-accent"
+          >
+            {comment.agent ? null : <Bot className="h-3 w-3" />}
+            {comment.agent === "queued" ? "Cancel" : comment.agent === "delivered" ? "Send again" : "Send to agent"}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

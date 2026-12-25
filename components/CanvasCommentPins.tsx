@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { updateProjectComment } from "@/components/CommentsPanel";
+import { sendCommentToAgent, updateProjectComment } from "@/components/CommentsPanel";
 import { CommentCard, CommentPin } from "@/components/ReviewComments";
 import { useEditorStore } from "@/store/useEditorStore";
 
@@ -71,6 +71,7 @@ export default memo(function CanvasCommentPins({
               onToggleResolved={() =>
                 void updateProjectComment(projectId, comment, { resolved: true })
               }
+              onSendToAgent={(send) => void sendCommentToAgent(projectId, comment, send)}
             />
           </div>
         ) : null}

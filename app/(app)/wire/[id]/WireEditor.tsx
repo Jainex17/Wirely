@@ -87,6 +87,8 @@ const PAGE_SYNC_IDLE_INTERVAL_MS = 10_000;
 const PAGE_SYNC_IDLE_AFTER_MS = 2 * 60_000;
 // Review comments come from other people, slower than an agent writes pages.
 const COMMENT_SYNC_INTERVAL_MS = 20_000;
+// While the user is commenting or their agent has a comment, they are watching for it to change.
+const COMMENT_SYNC_ACTIVE_INTERVAL_MS = 4_000;
 
 export default function WireEditor({
   wireId,
@@ -251,28 +253,40 @@ export default function WireEditor({
     };
   }, [applyCanvasArrangement, applyServerPageChanges, pagesLoadedAt, setProjectTitle, wireId]);
 
+  const isAgentOnComments = useEditorStore((state) =>
+    state.comments.some((comment) => comment.agent && comment.resolvedAt === null),
+  );
+  const commentSyncMs =
+    isCommentMode || isAgentOnComments ? COMMENT_SYNC_ACTIVE_INTERVAL_MS : COMMENT_SYNC_INTERVAL_MS;
   useEffect(() => {
+    let isStopped = false;
     const load = async () => {
       if (document.visibilityState !== "visible") return;
+      const before = useEditorStore.getState().comments;
       try {
         const response = await fetch(`/api/projects/${wireId}/comments`, { cache: "no-store" });
         if (!response.ok) return;
-        const payload = (await response.json()) as { comments?: ProjectComment[] };
-        if (payload.comments) useEditorStore.getState().setComments(payload.comments);
+        const payload = (await response.json()) as { comments?: ProjectComment[]; isAgentListening?: boolean };
+        const state = useEditorStore.getState();
+        // A comment added, sent, or resolved while this was out would be undone by it.
+        if (isStopped || state.comments !== before) return;
+        if (payload.comments) state.setComments(payload.comments);
+        state.setAgentListening(payload.isAgentListening ?? false);
       } catch {
         // A dropped load is retried on the next tick.
       }
     };
 
     const cancelFirstLoad = whenIdle(() => void load());
-    const intervalId = window.setInterval(load, COMMENT_SYNC_INTERVAL_MS);
+    const intervalId = window.setInterval(load, commentSyncMs);
     document.addEventListener("visibilitychange", load);
     return () => {
+      isStopped = true;
       cancelFirstLoad();
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [wireId]);
+  }, [commentSyncMs, wireId]);
 
   // Tells the server what the user picked, so an MCP agent's get_selection can
   // act on "this" without the user copying a link. A picked element wins over

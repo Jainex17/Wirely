@@ -21,6 +21,15 @@ import {
   PROJECT_HISTORY_LIMIT,
   updateProjectPageForUser,
 } from "@/lib/db/queries/projects";
+import {
+  beginWait,
+  holdForResult,
+  listeningUntil,
+  MAX_QUIET_WAITS,
+  WAIT_CHECK_MS,
+  WAIT_HOLD_MS,
+} from "@/lib/agentFeedback";
+import { getAgentWait, saveAgentWait, takeSentComments } from "@/lib/db/queries/agentFeedback";
 import { assetPath } from "@/lib/assetPaths";
 import {
   describeComponentWrite,
@@ -151,7 +160,13 @@ export const replaceExactlyOnce = (
 
 type ToolArgs = Record<string, unknown>;
 /** `origin` is the app origin the request came in on, for building links back to the editor. */
-type ToolHandler = (userId: string, args: ToolArgs, origin: string) => Promise<ToolCallResult>;
+type ToolHandler = (
+  userId: string,
+  args: ToolArgs,
+  origin: string,
+  /** Aborted when the client hangs up. */
+  signal?: AbortSignal,
+) => Promise<ToolCallResult>;
 
 const listProjects: ToolHandler = async (userId, args, origin) => {
   const parsed = z.object({ query: z.string().trim().max(TITLE_MAX_CHARS).optional() }).safeParse(args);
@@ -785,6 +800,56 @@ const listComments: ToolHandler = async (userId, args) => {
   return succeed(JSON.stringify(comments));
 };
 
+const waitForFeedback: ToolHandler = async (userId, args, _origin, signal) => {
+  const parsed = z.object({ projectId: z.string().trim().min(1) }).safeParse(args);
+  if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
+
+  const project = await getProjectForUser(parsed.data.projectId, userId);
+  if (!project) return fail("Project not found. Use list_projects for valid ids.");
+
+  try {
+    const wait = beginWait(await getAgentWait(project.id), new Date());
+    if (wait.refused) {
+      await saveAgentWait(project.id, { quietWaits: MAX_QUIET_WAITS, listeningUntil: null });
+      return fail("You were told to stop waiting. End your turn. Wait again only when the user asks you to.");
+    }
+    await saveAgentWait(project.id, {
+      quietWaits: wait.quietWaits,
+      listeningUntil: listeningUntil(new Date(Date.now() + WAIT_HOLD_MS)),
+    });
+
+    const comments = await holdForResult(() => takeSentComments(project.id), {
+      holdMs: WAIT_HOLD_MS,
+      everyMs: WAIT_CHECK_MS,
+      signal,
+    });
+    if (comments) {
+      await saveAgentWait(project.id, { quietWaits: 0, listeningUntil: null });
+      return succeed(
+        `The user sent ${comments.length} comment(s) on "${project.title}". For each one, read what it points at, make ` +
+          "the change, and call resolve_comment. Leave one open if you could not do it, and tell the user why. Then call " +
+          `wait_for_feedback again.\n${JSON.stringify(formatCommentsForAgent(comments, {}))}`,
+      );
+    }
+
+    const quietWaits = wait.quietWaits + 1;
+    const isLast = quietWaits >= MAX_QUIET_WAITS;
+    await saveAgentWait(project.id, {
+      quietWaits,
+      listeningUntil: isLast || signal?.aborted ? null : listeningUntil(new Date()),
+    });
+    return succeed(
+      isLast
+        ? "Nothing was sent for a while, so stop waiting. Tell the user that comments they send from now on are kept, " +
+            "and that they can ask you to wait for feedback again."
+        : `Nothing yet (${quietWaits} of ${MAX_QUIET_WAITS} quiet waits). Call wait_for_feedback again now, without writing anything to the user.`,
+    );
+  } catch (error) {
+    if (isMissingRelationError(error)) return fail("Sending comments to an agent is not set up on this Wirely server yet.");
+    throw error;
+  }
+};
+
 const addAsset: ToolHandler = async (userId, args, origin) => {
   const parsed = z.object({ projectId: z.string().trim().min(1) }).safeParse(args);
   if (!parsed.success) return fail(`Invalid arguments. ${formatIssues(parsed.error.issues)}`);
@@ -1416,6 +1481,7 @@ const TOOL_HANDLERS: Record<string, ToolHandler> = {
   get_page_png: getPagePng,
   list_comments: listComments,
   resolve_comment: resolveComment,
+  wait_for_feedback: waitForFeedback,
   get_selection: getSelection,
   get_memory: getMemoryHandler,
   set_memory: setMemoryHandler,
@@ -1442,10 +1508,11 @@ export const callTool = async (
   name: string,
   args: ToolArgs,
   origin: string,
+  signal?: AbortSignal,
 ): Promise<ToolCallResult> => {
   try {
     const handler = resolveHandler(name);
-    return typeof handler === "function" ? await handler(userId, args, origin) : handler;
+    return typeof handler === "function" ? await handler(userId, args, origin, signal) : handler;
   } catch (error) {
     logger.error("mcp.tool_failed", { tool: name, error });
     return fail("The tool failed on the server. It has been logged; try again.");

@@ -96,6 +96,7 @@ import type { PageRenderMode } from "@/lib/canvasScene";
 import { settlePage } from "@/lib/pageSnapshot";
 import type { PageDeviceType } from "@/lib/types";
 import { type AgentEdit, type PageStatusRecord, useEditorStore } from "@/store/useEditorStore";
+import { announceSent } from "@/components/CommentsPanel";
 import { MAX_COMMENT_CHARS, type ProjectComment } from "@/lib/projectComments";
 
 // Each opens on a user action, so the editor starts without them.
@@ -312,7 +313,7 @@ export default React.memo(function PageRenderer({
   } | null>(null);
   const [isPostingComment, setIsPostingComment] = React.useState(false);
 
-  const postComment = async () => {
+  const postComment = async (sendToAgent = false) => {
     const body = commentDraft?.body.trim();
     if (!projectId || !body || isPostingComment) return;
     setIsPostingComment(true);
@@ -326,6 +327,7 @@ export default React.memo(function PageRenderer({
           body,
           x: Math.max(0, Math.round(commentDraft!.x)),
           y: Math.max(0, Math.round(commentDraft!.y)),
+          sendToAgent,
         }),
       });
       const payload = (await response.json().catch(() => null)) as
@@ -337,7 +339,9 @@ export default React.memo(function PageRenderer({
       const { comments, setComments } = useEditorStore.getState();
       setComments([...comments, payload.comment]);
       setCommentDraft(null);
-      toast.success("Comment added. Ask your agent to address the comments on this project.");
+      if (!sendToAgent) toast.success("Comment added.");
+      else if (payload.comment.agent) announceSent(projectId);
+      else toast.error("The comment was added but not sent. Open it to send it again.");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not add the comment.");
     } finally {
@@ -1960,7 +1964,7 @@ export default React.memo(function PageRenderer({
                   }
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && commentDraft.body.trim()) {
-                      void postComment();
+                      void postComment(event.metaKey || event.ctrlKey);
                     }
                     if (event.key === "Escape") setCommentDraft(null);
                   }}
@@ -1968,9 +1972,19 @@ export default React.memo(function PageRenderer({
                 />
                 <button
                   type="button"
+                  onClick={() => void postComment(true)}
+                  disabled={!commentDraft.body.trim() || isPostingComment}
+                  data-tip="Send to your agent (Cmd+Enter)"
+                  aria-label="Send to your agent"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-full text-foreground transition-transform hover:bg-accent active:scale-95 disabled:opacity-50"
+                >
+                  <Bot className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => void postComment()}
                   disabled={!commentDraft.body.trim() || isPostingComment}
-                  data-tip="Post comment"
+                  data-tip="Post comment (Enter)"
                   aria-label="Post comment"
                   className="flex size-7 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white transition-transform hover:bg-violet-500 active:scale-95 disabled:opacity-50"
                 >

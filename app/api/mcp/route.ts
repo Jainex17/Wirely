@@ -29,7 +29,8 @@ import { callTool } from "@/lib/mcp/tools";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-// get_page_png launches a headless browser, so it can need most of a minute.
+// get_page_png launches a headless browser and wait_for_feedback holds the
+// request open, so either can need most of a minute.
 export const maxDuration = 60;
 
 /**
@@ -107,9 +108,8 @@ export async function POST(request: Request) {
           return json(rpcError(id, RPC_INVALID_PARAMS, "tools/call requires a tool name."));
         }
         logger.info("mcp.tool_called", { tool: name });
-        return json(
-          rpcResult(id, await callTool(user.id, name, args, editorLinkOrigin(new URL(request.url).origin))),
-        );
+        const origin = editorLinkOrigin(new URL(request.url).origin);
+        return json(rpcResult(id, await callTool(user.id, name, args, origin, request.signal)));
       }
 
       case "ping":

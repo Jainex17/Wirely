@@ -146,6 +146,7 @@ describe("tool catalog", () => {
       "set_memory",
       "set_prototype_flow",
       "update_page",
+      "wait_for_feedback",
     ]);
   });
 
