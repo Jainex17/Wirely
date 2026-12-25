@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gt, ilike, inArray, ne, sql, TransactionRollbackError } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
+import { isMissingRelationError } from "@/lib/db/missingRelation";
 import { getCanvasArrangement, getDesignTokens } from "@/lib/db/queries/agentState";
 import { getComponentsStamp, getReferencedComponents } from "@/lib/db/queries/components";
 import { snapshotPageBeforeWrite } from "@/lib/db/queries/pageVersions";
@@ -11,6 +12,7 @@ import { resolvePageTabs } from "@/lib/projectTabs";
 import {
   conversationMessages,
   conversations,
+  projectComments,
   projectPages,
   projects,
   type ConversationRole,
@@ -540,15 +542,18 @@ export const deleteProjectPageForUser = async ({
   projectId,
   pageId,
   userId,
+  keepReviewerComments = false,
 }: {
   projectId: string;
   pageId: string;
   userId: string;
+  /** Leaves a page alone while people the owner invited have open comments on it. */
+  keepReviewerComments?: boolean;
 }) => {
   const db = getDb();
   const project = await getProjectForUser(projectId, userId);
   if (!project) {
-    return { deleted: null, notFound: true, isLastPage: false };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
   }
 
   const [page] = await db
@@ -558,7 +563,7 @@ export const deleteProjectPageForUser = async ({
     .limit(1);
 
   if (!page) {
-    return { deleted: null, notFound: true, isLastPage: false };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
   }
 
   const [countRow] = await db
@@ -567,20 +572,47 @@ export const deleteProjectPageForUser = async ({
     .where(eq(projectPages.projectId, projectId));
 
   if ((countRow?.count ?? 0) <= 1) {
-    return { deleted: null, notFound: false, isLastPage: true };
+    return { deleted: null, notFound: false, isLastPage: true, openReviewerComments: 0 };
   }
 
-  const [deleted] = await db
-    .delete(projectPages)
-    .where(and(eq(projectPages.projectId, projectId), eq(projectPages.id, pageId)))
-    .returning();
+  const deletePage = async (tx: Pick<typeof db, "delete">) => {
+    const [row] = await tx
+      .delete(projectPages)
+      .where(and(eq(projectPages.projectId, projectId), eq(projectPages.id, pageId)))
+      .returning();
+    return row;
+  };
+  let openReviewerComments = 0;
+  const deletePageWithoutComments = () =>
+    db.transaction(async (tx) => {
+      // Locking the page holds off new comments, and locking the comments holds
+      // off reopening one, so none can land between the count and the delete.
+      await tx.select({ id: projectPages.id }).from(projectPages).where(eq(projectPages.id, pageId)).for("update");
+      const comments = await tx
+        .select({ resolvedAt: projectComments.resolvedAt })
+        .from(projectComments)
+        .where(and(eq(projectComments.pageId, pageId), ne(projectComments.authorUserId, userId)))
+        .for("update");
+      openReviewerComments = comments.filter((comment) => comment.resolvedAt === null).length;
+      return openReviewerComments > 0 ? undefined : deletePage(tx);
+    });
+  const deleted = keepReviewerComments
+    ? await deletePageWithoutComments().catch((error: unknown) => {
+        // No comments table yet, so no comments to keep.
+        if (isMissingRelationError(error)) return deletePage(db);
+        throw error;
+      })
+    : await deletePage(db);
+  if (openReviewerComments > 0) {
+    return { deleted: null, notFound: false, isLastPage: false, openReviewerComments };
+  }
 
   if (!deleted) {
-    return { deleted: null, notFound: true, isLastPage: false };
+    return { deleted: null, notFound: true, isLastPage: false, openReviewerComments: 0 };
   }
 
   await touchProjectUpdatedAt(projectId);
-  return { deleted, notFound: false, isLastPage: false };
+  return { deleted, notFound: false, isLastPage: false, openReviewerComments: 0 };
 };
 
 export const updateProjectForUser = async ({
